@@ -1,10 +1,13 @@
 import sys
 from threading import Thread
 
-from PyQt6.QtWidgets import QMainWindow, QTableWidgetItem, QHeaderView
+from PyQt6.QtWidgets import QMainWindow, QTableWidgetItem, QHeaderView, QMenu
+from PyQt6.QtGui import QActionGroup
 from PyQt6.QtCore import Qt
 
 import motorlib
+import motorlib.igniter
+from motorlib import solvers
 import uilib.widgets.aboutDialog
 from uilib.views.MainWindow_ui import Ui_MainWindow
 
@@ -13,6 +16,14 @@ class Window(QMainWindow):
         QMainWindow.__init__(self)
         self.ui = Ui_MainWindow()
         self.ui.setupUi(self)
+
+        # Give the plot/results column the horizontal slack so it takes the
+        # majority of the window. The motor-editor and results columns are both
+        # Preferred with no stretch in the .ui, which otherwise splits the width
+        # ~50/50 regardless of need (the editor only wants its content width).
+        # horizontalLayout: [0] motor-editor column, [1] divider, [2] results.
+        self.ui.horizontalLayout.setStretch(0, 0)
+        self.ui.horizontalLayout.setStretch(2, 1)
 
         self.app = app
 
@@ -70,10 +81,48 @@ class Window(QMainWindow):
 
     def setupMotorEditor(self):
         self.ui.motorEditor.setPreferences(self.app.preferencesManager.preferences)
+        # The config screen can have many rows (shared + solver + igniter
+        # chamber sections); wrap the editor pane in a scroll area so the
+        # inputs aren't compacted off-screen.
+        from PyQt6.QtWidgets import QScrollArea
+        self._editorScroll = QScrollArea()
+        self._editorScroll.setWidgetResizable(True)
+        self._editorScroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.ui.motorEditor.setMinimumHeight(0)
+        self._editorScroll.setWidget(self.ui.motorEditor)  # reparents out of layout
+        self.ui.verticalLayoutMotorEditor.insertWidget(0, self._editorScroll)
+        self._editorScroll.setMinimumHeight(300)
         self.ui.pushButtonEditGrain.pressed.connect(self.editGrain)
         self.ui.motorEditor.changeApplied.connect(self.applyChange)
+        # Per-motor solver-aware config + igniter (grain-table 'Config' row).
+        self.ui.motorEditor.motorConfigApplied.connect(self.applyMotorConfig)
+        self.ui.motorEditor.activeSolverChanged.connect(
+            self.app.preferencesManager.setActiveSolver)
+        self.app.preferencesManager.activeSolverChanged.connect(
+            self.ui.motorEditor.setActiveSolver)
         # Enables only buttons for actions possible given the selected grain
         self.ui.motorEditor.closed.connect(self.checkGrainSelection)
+
+    def applyMotorConfig(self, general, solverConfigs, pyrogenName, igniterProps):
+        cm = self.app.fileManager.getCurrentMotor()
+        cm.config.setProperties(general)
+        cm.solverConfigs = solverConfigs
+        # Igniter (igniter-provider solvers only). Only what the user changed
+        # arrives here: a picked library material (deep-copied into the
+        # motor's block, mirroring the grain propellant picker) and the
+        # changed chamber keys. Everything else in motor.igniterData is left
+        # exactly as it was. Empty for solvers without an igniter.
+        libMaterial = None
+        if pyrogenName:
+            try:
+                libMaterial = self.app.pyrogenManager.getPyrogenByName(pyrogenName)
+            except (ValueError, IndexError):
+                pass
+        if libMaterial is not None or igniterProps:
+            cm.igniterData = motorlib.igniter.merge_edits(
+                cm.igniterData, libMaterial, igniterProps)
+        self.app.fileManager.addNewMotorHistory(cm)
+        self.updateGrainTable()
 
     def setupGrainAddition(self):
         self.ui.comboBoxGrainGeometry.addItems(motorlib.grains.grainTypes.keys())
@@ -97,12 +146,60 @@ class Window(QMainWindow):
         self.ui.actionRedo.triggered.connect(self.redo)
         self.ui.actionPreferences.triggered.connect(self.app.preferencesManager.showMenu)
         self.ui.actionPropellantEditor.triggered.connect(self.app.propellantManager.showMenu)
+        # Pyrogen library — added programmatically (no .ui edit), mirroring the
+        # Propellant Editor. Manages the reusable igniter-material library.
+        # Pyrogen library lives under the Edit menu (not the top toolbar), so
+        # it stays visible for all solvers — harmless under quasi-steady.
+        self.actionPyrogenLibrary = self.ui.menuEdit.addAction('Pyrogen Library')
+        self.actionPyrogenLibrary.triggered.connect(self.app.pyrogenManager.showMenu)
 
         # Sim
         self.ui.actionRunSimulation.triggered.connect(self.runSimulation)
+        self.setupSolverMenu()
 
         # Help
         self.ui.actionAboutOpenMotor.triggered.connect(self.aboutDialog.show)
+
+    def setupSolverMenu(self):
+        """Build the active-solver picker submenu under the Simulate menu
+        (v0.8.0 D6). Lists every solver in the motorlib.solvers registry as a
+        mutually-exclusive checkable action; the built-in quasi-steady solver
+        is the default. Only shown when more than one solver is registered
+        (i.e. the srm_1d transient plugin was discovered). The selection is
+        coupled to the Preferences solver dropdown via PreferencesManager."""
+        names = solvers.list_solvers()
+        if len(names) < 2:
+            return  # No external solver discovered — keep the menu clean.
+
+        self.solverMenu = QMenu('Solver', self)
+        self.solverActionGroup = QActionGroup(self)
+        self.solverActionGroup.setExclusive(True)
+        self.solverActions = {}
+        active = self.app.preferencesManager.preferences.activeSolver
+        for name in names:
+            action = self.solverMenu.addAction(name)
+            action.setCheckable(True)
+            action.setChecked(name == active)
+            action.triggered.connect(
+                lambda _checked, n=name: self.selectSolver(n))
+            self.solverActionGroup.addAction(action)
+            self.solverActions[name] = action
+        self.ui.menuSimulate.addSeparator()
+        self.ui.menuSimulate.addMenu(self.solverMenu)
+        # Keep the menu check in sync when the active solver changes elsewhere
+        # (the Preferences dropdown).
+        self.app.preferencesManager.activeSolverChanged.connect(
+            self.syncSolverMenu)
+
+    def selectSolver(self, name):
+        self.app.preferencesManager.setActiveSolver(name)
+
+    def syncSolverMenu(self, name):
+        action = getattr(self, 'solverActions', {}).get(name)
+        if action is not None and not action.isChecked():
+            action.setChecked(True)  # exclusive group unchecks the others
+        # Show/hide the per-motor Igniter row for the new active solver.
+        self.updateGrainTable()
 
     def setupPropSelector(self):
         self.ui.pushButtonPropEditor.pressed.connect(self.app.propellantManager.showMenu)
@@ -251,7 +348,9 @@ class Window(QMainWindow):
             elif gid == len(cm.grains):
                 self.ui.motorEditor.loadObject(cm.nozzle)
             else:
-                self.ui.motorEditor.loadObject(cm.config)
+                self.ui.motorEditor.loadMotorConfig(
+                    cm, self.app.preferencesManager.preferences.activeSolver,
+                    self.app.pyrogenManager.getNames())
             self.toggleGrainButtons(False)
 
     def copyGrain(self):

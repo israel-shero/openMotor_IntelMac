@@ -5,17 +5,28 @@ from PyQt6.QtWidgets import QApplication
 import yaml
 import platformdirs
 
+from motorlib import solvers
+
 from .defaults import DEFAULT_PREFERENCES, DEFAULT_PROPELLANTS, KNSU_PROPS
 from .logger import logger
 
-appVersion = (0, 6, 2)
+appVersion = (0, 7, 0)
 appVersionStr = '.'.join(map(str, appVersion))
+
+# Per-tab combustion-gas transport keys added in the 0.7.0 file format.
+# Default 0.0 is the "not provided" sentinel (see PropellantTab); a
+# transport-consuming solver refuses to run rather than fabricate values.
+TRANSPORT_TAB_KEYS = (
+    'mu', 'kThermalFrozen', 'cpFrozen', 'kThermalEffective', 'cpEffective',
+)
+TRANSPORT_UNSET = 0.0
 
 class fileTypes(Enum):
     PREFERENCES = 1
     PROPELLANTS = 2
     MOTOR = 3
     RECENT_FILES = 4
+    IGNITERS = 5  # v0.7.0: reusable pyrogen-material library
 
 def futureVersion(verA, verB): # Returns true if a is newer than b
     major = verA[0] > verB[0]
@@ -67,14 +78,38 @@ def getConfigPath():
 def passthrough(data):
     return data
 
-# 0.6.1 to 0.6.2
-def migrateProp_0_6_1_to_0_6_2(data):
-    # Add RCS propellants to library
-    for propellant in DEFAULT_PROPELLANTS:
-        if propellant['name'] not in [cProp['name'] for cProp in data]:
-            data.append(propellant)
+# 0.6.1 to 0.7.0 — per-tab gas transport (frozen + effective) + the
+# propellant-level transport-variant selector. Old files have neither, so
+# every tab is seeded with the "not provided" sentinel (0.0) and the
+# propellant defaults to the 'effective' variant. A transient solver that
+# needs transport will refuse to run until real values are supplied.
+
+def _seedPropellantTransport(propellant):
+    propellant.setdefault('transportVariant', 'frozen')
+    for tab in propellant.get('tabs', []):
+        for key in TRANSPORT_TAB_KEYS:
+            tab.setdefault(key, TRANSPORT_UNSET)
+    return propellant
+
+def migrateProp_0_6_1_to_0_7_0(data):
+    for propellant in data:
+        _seedPropellantTransport(propellant)
     return data
-    
+
+def migrateMotor_0_6_1_to_0_7_0(data):
+    _seedPropellantTransport(data['propellant'])
+    # v0.7.0 also introduces the igniter block; seed the igniter provider's
+    # default if absent. With no provider (no solver plugin consumes an
+    # igniter) no key is added.
+    provider = solvers.get_igniter_provider()
+    if provider is not None and 'igniter' not in data:
+        default = provider.get_default_igniter()
+        if default is not None:
+            data['igniter'] = default
+    # v0.8.0 per-motor solver run-config overrides (empty = use global config).
+    data.setdefault('solverConfigs', {})
+    return data
+
 #0.6.0 to 0.6.1
 def migrateMotor_0_6_0_to_0_6_1(data):
     data['config']['maxMachNumber'] = DEFAULT_PREFERENCES['general']['maxMachNumber']
@@ -179,11 +214,12 @@ def migrateMotor_0_2_0_to_0_3_0(data):
 
 migrations = {
     (0, 6, 1): {
-        'to': (0, 6, 2),
+        'to': (0, 7, 0),
         fileTypes.PREFERENCES: passthrough,
-        fileTypes.PROPELLANTS: migrateProp_0_6_1_to_0_6_2,
-        fileTypes.MOTOR: passthrough,
-        fileTypes.RECENT_FILES: passthrough
+        fileTypes.PROPELLANTS: migrateProp_0_6_1_to_0_7_0,
+        fileTypes.MOTOR: migrateMotor_0_6_1_to_0_7_0,
+        fileTypes.RECENT_FILES: passthrough,
+        fileTypes.IGNITERS: passthrough
     },
     (0, 6, 0): {
         'to': (0, 6, 1),

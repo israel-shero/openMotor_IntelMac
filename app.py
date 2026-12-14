@@ -8,8 +8,8 @@ from PyQt6.QtGui import QIcon
 from PyQt6.QtCore import Qt
 
 import motorlib
-from motorlib import simResult
-from uilib import preferencesManager, propellantManager, simulationManager, fileManager, toolManager
+from motorlib import simResult, solvers
+from uilib import preferencesManager, propellantManager, pyrogenManager, simulationManager, fileManager, toolManager
 from uilib import importExportManager
 import uilib.widgets.mainWindow
 from uilib.logger import logger
@@ -29,10 +29,20 @@ class App(QApplication):
             mpl.rcParams['axes.facecolor'] = '1e1e1e'
             mpl.rcParams['figure.facecolor'] = '1e1e1e'
 
+        # v0.8.0 (D1/D6): discover external solver plugins (srm_1d transient)
+        # so they appear in the registry / solver picker. Best-effort — the
+        # app runs with only the built-in quasi-steady solver if absent. Must
+        # run BEFORE the PreferencesManager and PyrogenManager are built: they
+        # upgrade saved solver config / the igniter library via the plugin.
+        solvers.discover_external_solvers()
+
         self.preferencesManager = uilib.preferencesManager.PreferencesManager()
 
         self.propellantManager = uilib.propellantManager.PropellantManager()
         self.preferencesManager.preferencesChanged.connect(self.propellantManager.setPreferences)
+
+        self.pyrogenManager = uilib.pyrogenManager.PyrogenManager()
+        self.preferencesManager.preferencesChanged.connect(self.pyrogenManager.setPreferences)
 
         self.simulationManager = uilib.simulationManager.SimulationManager()
         self.preferencesManager.preferencesChanged.connect(self.simulationManager.setPreferences)

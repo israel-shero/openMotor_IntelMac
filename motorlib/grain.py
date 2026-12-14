@@ -14,7 +14,7 @@ from scipy.signal import savgol_filter
 import mathlib
 
 from . import geometry
-from .properties import EnumProperty, FloatProperty, PropertyCollection
+from .properties import EnumProperty, FloatProperty, PropertyCollection, TaperProperty
 from .simResult import SimAlert, SimAlertLevel, SimAlertType
 from .constants import maximumRefDiameter, maximumRefLength
 
@@ -28,6 +28,10 @@ class Grain(PropertyCollection):
     """
 
     geomName: Union[str, None] = None
+    # Whether this grain type supports an axial taper. Conical grains are
+    # already an axial bore taper, so they opt out (a tapered BATES covers
+    # that case); end burners have no core to taper.
+    isTaperable: bool = True
 
     def __init__(self) -> None:
         super().__init__()
@@ -43,6 +47,44 @@ class Grain(PropertyCollection):
             minValue=0,
             maxValue=maximumRefLength,
         )
+        # Optional axial taper: a single grain whose cross-section (and, in a
+        # later phase, outer diameter) varies along its length. Disabled by
+        # default; the quasi-steady solver expands an enabled taper into a
+        # stack of normal sub-grains at simulate() time (see motorlib.taper),
+        # and srm_1d's transient solver reads the same definition. Solver-
+        # agnostic data only; available on every grain type with no per-
+        # subclass code.
+        self.props["taper"] = TaperProperty("Axial taper")
+
+    def isTapered(self) -> bool:
+        """True if this grain supports tapering and carries an enabled axial
+        taper — either a BORE taper (``taper['enabled']``) or an OD/end taper
+        (``taper['od']['enabled']``), which are independent. Non-taperable
+        grains (e.g. Conical) report False even if a taper block is present, so
+        the expander/adapter and serialization ignore it."""
+        if not self.isTaperable:
+            return False
+        taper = self.props["taper"].getValue()
+        if not isinstance(taper, dict):
+            return False
+        if taper.get("enabled"):                 # bore taper
+            return True
+        od = taper.get("od") or {}
+        return bool(od.get("enabled"))           # OD / end taper
+
+    def getTaperDef(self) -> dict:
+        """The axial-taper definition dict (``{'enabled': False}`` when off)."""
+        return self.props["taper"].getValue()
+
+    def getProperties(self, props=None):
+        """Like PropertyCollection.getProperties, but omit the taper block
+        unless the grain is actually tapered (enabled AND taperable). This
+        keeps non-tapered / non-taperable motors serializing byte-identically
+        to pre-taper files. An active taper round-trips via applyDict."""
+        result = super().getProperties(props)
+        if "taper" in result and not self.isTapered():
+            del result["taper"]
+        return result
 
     def getVolumeSlice(self, regDist: float, dRegDist: float) -> float:
         """

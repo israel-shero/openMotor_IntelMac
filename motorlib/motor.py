@@ -1,14 +1,18 @@
 """Contains the motor class and a supporting configuration property collection."""
 
+import copy
+import logging
 from typing import Dict, Union, List
 import numpy as np
 from scipy.optimize import newton
 
 from . import geometry
+from . import taper
 from .constants import atmosphericPressure, gasConstant
 from .grains import EndBurningGrain, grainTypes
 from .nozzle import Nozzle
 from .propellant import Propellant
+from . import solvers
 from .properties import FloatProperty, IntProperty, PropertyCollection
 from .simResult import SimAlert, SimAlertLevel, SimAlertType, SimulationResult
 from .grain import Grain
@@ -51,6 +55,11 @@ class MotorConfig(PropertyCollection):
         self.props["sepPressureRatio"] = FloatProperty(
             "Separation Pressure Ratio", "", 0.001, 1
         )
+        # Axial slices per tapered grain in the quasi-steady solver. 0 = auto
+        # (an L/D-based heuristic, motorlib.taper). Raise it to smooth the
+        # stepping a short / low-L/D taper can show; each slice adds an FMM
+        # setup, so higher = slower. No effect on motors without tapered grains.
+        self.props["taperSlices"] = IntProperty("Taper Slices (0 = auto)", "", 0, 64)
 
 
 class Motor:
@@ -64,6 +73,18 @@ class Motor:
         self.propellant = None
         self.nozzle = Nozzle()
         self.config = MotorConfig()
+        # The motor carries its igniter the way it carries its propellant: an
+        # embedded material plus per-motor chamber sizing, serialized under
+        # ``data.igniter``. The schema is owned by the solver plugin that
+        # consumes it (see motorlib.igniter), so the block is kept as a RAW
+        # dict -- lossless for unknown keys / None / out-of-range values. None
+        # = the motor has no igniter block.
+        self.igniterData = None
+        # v0.8.0: per-motor solver run-config overrides, keyed by solver name
+        # (plain value dicts; the schema is owned by the solver plugin). Empty
+        # = use the global Preferences config. The quasi-steady solver uses
+        # `config`, so it has no entry here.
+        self.solverConfigs = {}
 
         if propDict is not None:
             self.applyDict(propDict)
@@ -84,6 +105,11 @@ class Motor:
             for grain in self.grains
         ]
         motorData["config"] = self.config.getProperties()
+        # Igniter block (raw dict, passed through untouched).
+        if self.igniterData is not None:
+            motorData["igniter"] = copy.deepcopy(self.igniterData)
+        # Per-motor solver run-config overrides (empty = use global Preferences).
+        motorData["solverConfigs"] = self.solverConfigs
         return motorData
 
     def applyDict(self, dictionary):
@@ -99,6 +125,24 @@ class Motor:
             self.grains.append(grainTypes[entry["type"]]())
             self.grains[-1].setProperties(entry["properties"])
         self.config.setProperties(dictionary["config"])
+        # Igniter block: optional (pre-0.7.0 files lack it). Kept verbatim as
+        # a raw dict; the igniter provider (if any) may upgrade a material
+        # that is an exact superseded library snapshot to the current one.
+        igniterData = dictionary.get("igniter")
+        if igniterData is not None:
+            igniterData = copy.deepcopy(igniterData)
+            provider = solvers.get_igniter_provider()
+            if provider is not None:
+                igniterData, _ = provider.upgrade_igniter_block(igniterData)
+        self.igniterData = igniterData
+        # Per-motor solver run-config overrides (optional; empty if absent).
+        # Plugins upgrade untouched superseded defaults in their saved config.
+        self.solverConfigs, upgraded = solvers.upgrade_solver_configs(
+            dictionary.get("solverConfigs", {}))
+        for name, keys in upgraded.items():
+            logging.getLogger(__name__).info(
+                "Upgraded stale solver-config defaults for '%s': %s",
+                name, ', '.join(keys))
 
     def calcBurningSurfaceArea(self, regDepth):
         burnoutThres = self.config.getProperty("burnoutWebThres")
@@ -187,6 +231,30 @@ class Motor:
         return max(M, 0)
 
     def runSimulation(self, callback=None) -> SimulationResult:
+        """Runs a simulation of the motor and returns a simRes instance with the results.
+
+        Any axially-tapered grain (see motorlib.taper) is expanded into a stack
+        of normal sub-grains for the duration of the run, then the authored
+        grain list is restored — so the data model / GUI keep one object per
+        taper while the QS solver sees a regular multi-grain motor."""
+        authoredGrains = self.grains
+        if any(grain.isTapered() for grain in self.grains):
+            sliceMapDim = min(taper.DEFAULT_SLICE_MAP_DIM,
+                              self.config.getProperty("mapDim"))
+            # 0 = auto (L/D heuristic); >0 forces that many slices per taper.
+            nSlices = self.config.getProperty("taperSlices") or None
+            self.grains = taper.expand_motor_grains(
+                self.grains, map_dim=sliceMapDim, n_slices=nSlices)
+        try:
+            return self._runSimulation(callback)
+        finally:
+            # Restore the authored grain list (one object per taper) for the
+            # data model / GUI. The SimulationResult captured the expanded
+            # sub-grain list during the run, so its per-grain getters still
+            # work (and reflect the real sliced geometry).
+            self.grains = authoredGrains
+
+    def _runSimulation(self, callback=None) -> SimulationResult:
         """Runs a simulation of the motor and returns a simRes instance with the results. Constraints are checked,
         including the number of grains, if the motor has a propellant set, and if the grains have geometry errors. If
         all of these tests are passed, the motor's operation is simulated by calculating Kn, using this value to get
@@ -248,9 +316,18 @@ class Motor:
         # Precalculate these are they don't change
         motorVolume = self.calcTotalVolume()
 
-        # Generate coremaps for perforated grains
+        # Generate coremaps for perforated grains. Taper sub-grains carry a
+        # reduced FMM mapDim (`_sim_map_dim`, set by the expander) to keep the
+        # O(mapDim^2) setup affordable; apply it for just that grain's setup.
+        savedMapDim = self.config.getProperty("mapDim")
         for grain in self.grains:
-            grain.simulationSetup(self.config)
+            sliceMapDim = getattr(grain, "_sim_map_dim", None)
+            if sliceMapDim is not None:
+                self.config.setProperty("mapDim", min(sliceMapDim, savedMapDim))
+                grain.simulationSetup(self.config)
+                self.config.setProperty("mapDim", savedMapDim)
+            else:
+                grain.simulationSetup(self.config)
 
         # Setup initial values
         perGrainReg = [0 for grain in self.grains]
