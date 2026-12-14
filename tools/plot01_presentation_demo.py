@@ -6,7 +6,9 @@ Shows, with fixed synthetic weather-sensor-style data only:
      series chosen independently;
   2. manual ranges, labels, ticks and grid-off controls;
   3. a log x-scale, a log primary y-scale, and an optional dashed
-     secondary axis (twinx) with its own log scale, range and label.
+     secondary axis (twinx) with its own log scale, range and label;
+  4. PLOT-02 appearance presets (presentation sizing, colorblind-safe
+     palette) and validated PNG/SVG/PDF export via ``export_figure``.
 
 No motor/propulsion data, channels, mappings or calculations are used,
 and no application preferences or solver integration are involved.
@@ -30,7 +32,11 @@ import matplotlib  # noqa: E402
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from motorlib.presentation import AxisControls, plot_series  # noqa: E402
+from motorlib.presentation import (  # noqa: E402
+    AxisControls,
+    export_figure,
+    plot_series,
+)
 
 
 def synthetic_series():
@@ -104,6 +110,38 @@ def main(output_dir=None):
         ),
     )
     save(fig, "secondary_axis_signal.png")
+
+    # 5. PLOT-02 presets: presentation sizing, and the colorblind-safe
+    #    palette with a secondary axis.
+    fig, _ax, _ax2 = plot_series(
+        series, "elapsed_min", ["sensor_a", "sensor_b"],
+        preset="presentation",
+        controls=AxisControls(title="Preset: presentation"),
+    )
+    save(fig, "preset_presentation.png")
+
+    fig, _ax, _ax2 = plot_series(
+        series, "elapsed_min", "sensor_a", y2_name="signal",
+        preset="colorblind",
+        controls=AxisControls(
+            y2scale="log", y2lim=(0.01, 2.0), y2label="Signal (log)",
+            title="Preset: colorblind (secondary axis)",
+        ),
+    )
+    save(fig, "preset_colorblind_secondary.png")
+
+    # 6. PLOT-02 export: same figure to PNG/SVG/PDF via export_figure.
+    fig, _ax, _ax2 = plot_series(
+        series, "elapsed_min", ["sensor_a", "sensor_b"],
+        preset="colorblind",
+        controls=AxisControls(title="Exported via export_figure"),
+    )
+    for fmt, dpi in (("png", 150), ("svg", None), ("pdf", None)):
+        written.append(str(export_figure(
+            fig, os.path.join(output_dir, f"exported.{fmt}"),
+            dpi=dpi, bbox_inches="tight",
+        )))
+    plt.close(fig)
 
     for path in written:
         print(f"wrote {path} ({os.path.getsize(path)} bytes)")
