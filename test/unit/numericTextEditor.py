@@ -18,7 +18,10 @@ try:
     from PyQt6.QtTest import QTest
     from PyQt6.QtWidgets import QApplication, QDoubleSpinBox
 
-    from uilib.widgets.numericTextEditor import NumericTextEditor
+    from uilib.widgets.numericTextEditor import (
+        NumericTextEditor,
+        parseNumberExpression,
+    )
 
     HAS_QT = True
 except ImportError:  # pragma: no cover - exercised only without PyQt6
@@ -237,6 +240,259 @@ class TestNumericTextEditor(unittest.TestCase):
         QTest.keyClicks(self.line, "3")
         QApplication.processEvents()
         self.assertIn(3.0, emitted)
+
+
+@unittest.skipUnless(HAS_QT, "PyQt6 not available")
+class TestFractionUnitEditor(unittest.TestCase):
+    """UX-08: fractional/expression entry and per-field unit selector."""
+
+    @classmethod
+    def setUpClass(cls):
+        _ensure_app()
+
+    def setUp(self):
+        self.widget = NumericTextEditor(value=0.0)
+        self.line = self.widget.lineEdit()
+        self.widget.show()
+        self.line.setFocus()
+        QApplication.processEvents()
+
+    def tearDown(self):
+        self.widget.close()
+        self.widget.deleteLater()
+        QApplication.processEvents()
+
+    # ---- parser (direct) ----------------------------------------------
+
+    def test_parser_decimals_and_fractions(self):
+        cases = {
+            ".5": 0.5, "1.": 1.0, "1e3": 1000.0, "-2.5": -2.5,
+            "1/2": 0.5, "3/4": 0.75, "11/2": 5.5, "-1/2": -0.5,
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertAlmostEqual(parseNumberExpression(text), expected)
+
+    def test_parser_mixed_numbers(self):
+        cases = {"1 1/2": 1.5, "-1 1/2": -1.5, "2 3/4": 2.75,
+                 "0 1/2": 0.5, "1 1/2+1": 2.5, "2*1 1/2": 3.0}
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertAlmostEqual(parseNumberExpression(text), expected)
+
+    def test_parser_expressions(self):
+        cases = {
+            "1+2*3": 7.0, "(1+2)/4": 0.75, "10/4": 2.5,
+            "1+1/2": 1.5, "2*(3+1)": 8.0, "8/2/2": 2.0,
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertAlmostEqual(parseNumberExpression(text), expected)
+
+    def test_parser_rejections_with_messages(self):
+        cases = [
+            ("", "Enter a number"),
+            ("abc", "Unexpected character"),
+            ("1/0", "zero denominator"),
+            ("1/(2-2)", "Division by zero"),
+            ("1.2.3", "number"),
+            ("1+", "ends unexpectedly"),
+            ("(1+2", "closing"),
+            ("--1", "number"),
+            ("1_000", "Unexpected character"),
+            ("1,5", "Unexpected character"),
+            ("nan", "Unexpected character"),
+            ("2(3)", "Unexpected"),
+        ]
+        for text, match in cases:
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(ValueError, match):
+                    parseNumberExpression(text)
+
+    # ---- widget fractional entry ---------------------------------------
+
+    def test_typing_fraction(self):
+        emitted = []
+        self.widget.valueChanged.connect(emitted.append)
+        self.line.selectAll()
+        QTest.keyClicks(self.line, "1/2")
+        QApplication.processEvents()
+        self.assertEqual(self.widget.value(), 0.5)
+        self.assertIn(0.5, emitted)
+        self.assertIsNone(self.widget.errorText())
+
+    def test_typing_mixed_number_and_normalization(self):
+        self.line.selectAll()
+        QTest.keyClicks(self.line, "1 1/2")
+        QApplication.processEvents()
+        self.assertEqual(self.widget.value(), 1.5)
+        self.line.editingFinished.emit()
+        QApplication.processEvents()
+        self.assertEqual(self.widget.text(), "1.5")
+
+    def test_incomplete_expression_no_emission_with_feedback(self):
+        emitted = []
+        self.widget.valueChanged.connect(emitted.append)
+        self.widget.setValue(3.0)
+        emitted.clear()
+        self.line.selectAll()
+        QTest.keyClicks(self.line, "1")
+        QApplication.processEvents()
+        self.assertEqual(emitted, [1.0])  # valid intermediate emits
+        emitted.clear()
+        QTest.keyClicks(self.line, "/")
+        QApplication.processEvents()
+        self.assertEqual(emitted, [])  # incomplete fraction: no emission
+        self.assertIsNotNone(self.widget.errorText())
+        self.assertEqual(self.widget.value(), 1.0)  # last valid kept
+
+    def test_invalid_feedback_and_recovery(self):
+        self.widget.setValue(2.5)
+        self.widget.setText("1/0")
+        self.assertFalse(self.widget.isValid())
+        self.assertIn("zero denominator", self.widget.errorText())
+        self.assertEqual(self.widget.value(), 2.5)
+        self.line.editingFinished.emit()
+        QApplication.processEvents()
+        self.assertEqual(self.widget.text(), "2.5")  # restored
+        self.assertIn("zero denominator", self.widget.errorText())
+        # Next valid edit clears the feedback.
+        self.line.selectAll()
+        QTest.keyClicks(self.line, "4")
+        QApplication.processEvents()
+        self.assertIsNone(self.widget.errorText())
+        self.assertEqual(self.widget.value(), 4.0)
+
+    def test_out_of_range_feedback(self):
+        widget = NumericTextEditor(value=5.0, minimum=0.0, maximum=10.0)
+        widget.show()
+        widget.setText("20")
+        self.assertFalse(widget.isValid())
+        self.assertIn("outside the allowed range", widget.errorText())
+        widget.close()
+        widget.deleteLater()
+
+    # ---- per-field unit selector ----------------------------------------
+
+    FACTORS = {"mm": 1.0, "cm": 10.0, "in": 25.4}  # synthetic, per-mm
+
+    def _converter(self, value, fromUnit, toUnit):
+        return value * self.FACTORS[fromUnit] / self.FACTORS[toUnit]
+
+    def _unit_widget(self, value=25.4):
+        widget = NumericTextEditor(
+            value=value, units=("mm", "cm", "in"), unit="in",
+            canonicalUnit="mm", unitConverter=self._converter)
+        widget.show()
+        QApplication.processEvents()
+        return widget
+
+    def test_unit_display_conversion_and_preservation(self):
+        widget = self._unit_widget(25.4)
+        self.assertEqual(widget.text(), "1 in")
+        self.assertEqual(widget.value(), 25.4)  # canonical mm
+        values, units_seen = [], []
+        widget.valueChanged.connect(values.append)
+        widget.unitChanged.connect(units_seen.append)
+
+        widget.setUnit("cm")
+        self.assertEqual(widget.text(), "2.54 cm")
+        self.assertEqual(widget.value(), 25.4)  # preserved exactly
+        self.assertEqual(units_seen, ["cm"])
+        self.assertEqual(values, [])  # canonical unchanged: no emission
+
+        # Selector widget drives the same path.
+        widget.unitSelector().setCurrentText("mm")
+        QApplication.processEvents()
+        self.assertEqual(widget.text(), "25.4 mm")
+        self.assertEqual(widget.value(), 25.4)
+        widget.close()
+        widget.deleteLater()
+
+    def test_editing_in_display_unit_converts_to_canonical(self):
+        widget = self._unit_widget(0.0)
+        line = widget.lineEdit()
+        line.setFocus()
+        line.selectAll()
+        QTest.keyClicks(line, "2")
+        QApplication.processEvents()
+        self.assertAlmostEqual(widget.value(), 50.8)  # 2 in -> mm
+        widget.setUnit("mm")
+        self.assertEqual(widget.text(), "50.8 mm")
+        widget.close()
+        widget.deleteLater()
+
+    def test_fraction_entry_in_display_unit(self):
+        widget = self._unit_widget(0.0)
+        widget.setUnit("mm")
+        line = widget.lineEdit()
+        line.setFocus()
+        line.selectAll()
+        QTest.keyClicks(line, "1 1/2")
+        QApplication.processEvents()
+        self.assertAlmostEqual(widget.value(), 1.5)
+        widget.close()
+        widget.deleteLater()
+
+    def test_identity_units_without_converter(self):
+        widget = NumericTextEditor(value=5.0, units=("a", "b"))
+        widget.show()
+        self.assertEqual(widget.text(), "5 a")
+        widget.setUnit("b")
+        self.assertEqual(widget.text(), "5 b")
+        self.assertEqual(widget.value(), 5.0)
+        widget.close()
+        widget.deleteLater()
+
+    def test_unit_validation(self):
+        with self.assertRaises(ValueError):
+            NumericTextEditor(units=("a", "b"), suffix="x")
+        with self.assertRaises(ValueError):
+            NumericTextEditor(units=("a", "b"), unit="zz")
+        with self.assertRaises(ValueError):
+            NumericTextEditor(units=("a", "b"), canonicalUnit="zz")
+        with self.assertRaises(ValueError):
+            NumericTextEditor(unit="a")  # unit args require units=
+        widget = self._unit_widget(0.0)
+        with self.assertRaises(ValueError):
+            widget.setUnit("furlong")
+        widget.close()
+        widget.deleteLater()
+
+    def test_bounds_are_canonical_with_units(self):
+        widget = NumericTextEditor(
+            value=0.0, minimum=0.0, maximum=25.4, units=("mm", "in"),
+            unit="in", canonicalUnit="mm", unitConverter=self._converter)
+        widget.show()
+        widget.setText("2")  # 2 in = 50.8 mm > max
+        self.assertFalse(widget.isValid())
+        self.assertIn("outside the allowed range", widget.errorText())
+        widget.lineEdit().editingFinished.emit()
+        QApplication.processEvents()
+        # Clamped to the canonical maximum (25.4 mm = 1 in).
+        self.assertEqual(widget.text(), "1 in")
+        self.assertEqual(widget.value(), 25.4)
+        widget.close()
+        widget.deleteLater()
+
+    def test_converter_failure_is_invalid_edit_not_crash(self):
+        def flaky_converter(value, fromUnit, toUnit):
+            if (fromUnit, toUnit) == ("cm", "mm"):
+                raise RuntimeError("no conversion available")
+            return value * self.FACTORS[fromUnit] / self.FACTORS[toUnit]
+
+        widget = NumericTextEditor(
+            value=10.0, units=("mm", "cm"), unit="mm", canonicalUnit="mm",
+            unitConverter=flaky_converter)
+        widget.show()
+        widget.setUnit("cm")  # mm -> cm works
+        self.assertEqual(widget.text(), "1 cm")
+        widget.setText("2")  # cm -> mm conversion fails on edit
+        self.assertFalse(widget.isValid())
+        self.assertIn("Unit conversion failed", widget.errorText())
+        self.assertEqual(widget.value(), 10.0)
+        widget.close()
+        widget.deleteLater()
 
 
 if __name__ == "__main__":
