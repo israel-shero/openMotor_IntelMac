@@ -127,3 +127,6 @@ propellants.yaml
 
 # vscode
 .vscode
+
+# PLOT-01 demo output
+plot01-demo/
