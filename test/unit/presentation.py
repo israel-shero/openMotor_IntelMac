@@ -27,8 +27,13 @@ except ImportError:  # pragma: no cover
 from motorlib.presentation import (  # noqa: E402
     AxisControls,
     PresentationError,
+    StylePreset,
     apply_controls,
+    apply_preset,
     apply_secondary_controls,
+    available_presets,
+    export_figure,
+    get_preset,
     plot_series,
     resolve_series,
 )
@@ -340,11 +345,270 @@ class TestPresentationControls(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             written = demo.main(tmp)
-            self.assertEqual(len(written), 4)
+            self.assertEqual(len(written), 9)
             for path in written:
                 self.assertGreater(os.path.getsize(path), 1000)
                 with open(path, "rb") as fh:
-                    self.assertEqual(fh.read(8), b"\x89PNG\r\n\x1a\n")
+                    magic = fh.read(8)
+                if path.endswith(".png"):
+                    self.assertEqual(magic, b"\x89PNG\r\n\x1a\n")
+                elif path.endswith(".pdf"):
+                    self.assertTrue(magic.startswith(b"%PDF"))
+                elif path.endswith(".svg"):
+                    self.assertIn(b"<svg", magic + open(path, "rb").read(512))
+
+
+@unittest.skipUnless(HAS_MATPLOTLIB, "matplotlib not available")
+class TestPresetsAndExport(unittest.TestCase):
+    """PLOT-02: appearance presets, styling precedence, figure export."""
+
+    def setUp(self):
+        self.series = _series()
+
+    def tearDown(self):
+        plt.close("all")
+
+    def test_registry_and_lookup(self):
+        names = available_presets()
+        for expected in ("default", "presentation", "print",
+                         "colorblind", "minimal"):
+            self.assertIn(expected, names)
+        self.assertEqual(get_preset("default").name, "default")
+        custom = StylePreset(name="mine")
+        self.assertIs(get_preset(custom), custom)
+        with self.assertRaisesRegex(PresentationError,
+                                    "Unknown preset 'nope'"):
+            get_preset("nope")
+
+    def test_default_preset_preserves_plot01_behaviour(self):
+        fig, ax, _ = plot_series(self.series, "elapsed_min", "sensor_a",
+                                 preset="default")
+        fig.canvas.draw()
+        # Matplotlib default linewidth and PLOT-01 grid convention.
+        self.assertAlmostEqual(ax.lines[0].get_linewidth(), 1.5)
+        self.assertAlmostEqual(ax.get_xgridlines()[0].get_alpha(), 0.3)
+        plt.close(fig)
+
+    def test_presentation_preset_fonts_and_linewidth(self):
+        fig, ax, _ = plot_series(
+            self.series, "elapsed_min", "sensor_a", preset="presentation",
+            controls=AxisControls(title="T"),
+        )
+        fig.canvas.draw()
+        self.assertEqual(ax.xaxis.label.get_size(), 14.0)
+        self.assertEqual(ax.yaxis.label.get_size(), 14.0)
+        self.assertEqual(ax.title.get_size(), 16.0)
+        self.assertEqual(ax.lines[0].get_linewidth(), 2.5)
+        tick_sizes = {t.get_fontsize() for t in ax.get_xticklabels()}
+        self.assertEqual(tick_sizes, {12.0})
+        plt.close(fig)
+
+    def test_colorblind_preset_palette(self):
+        from matplotlib.colors import to_hex
+
+        fig, ax, _ = plot_series(self.series, "elapsed_min",
+                                 ["sensor_a", "sensor_b"],
+                                 preset="colorblind")
+        colors = [to_hex(ln.get_color()) for ln in ax.lines]
+        palette = [c.lower() for c in get_preset("colorblind").colors]
+        self.assertEqual(colors, palette[:2])
+        plt.close(fig)
+
+    def test_minimal_and_print_presets(self):
+        fig, ax, _ = plot_series(self.series, "elapsed_min", "sensor_a",
+                                 preset="minimal")
+        fig.canvas.draw()
+        self.assertFalse(ax.spines["top"].get_visible())
+        self.assertFalse(ax.spines["right"].get_visible())
+        self.assertFalse(any(gl.get_visible()
+                             for gl in ax.get_xgridlines()))
+        plt.close(fig)
+
+        fig, ax, _ = plot_series(self.series, "elapsed_min", "sensor_a",
+                                 preset="print")
+        fig.canvas.draw()
+        self.assertFalse(any(gl.get_visible()
+                             for gl in ax.get_xgridlines()))
+        self.assertEqual(ax.lines[0].get_linewidth(), 1.5)
+        plt.close(fig)
+
+    def test_preset_legend_styling(self):
+        fig, ax, _ = plot_series(self.series, "elapsed_min",
+                                 ["sensor_a", "sensor_b"],
+                                 preset="presentation")
+        legend = ax.get_legend()
+        self.assertIsNotNone(legend)
+        sizes = {t.get_fontsize() for t in legend.get_texts()}
+        self.assertEqual(sizes, {12.0})
+        plt.close(fig)
+
+        custom = StylePreset(name="lg", legend_loc="lower right",
+                             legend_framealpha=0.5, legend_fontsize=9.0)
+        fig, ax, _ = plot_series(self.series, "elapsed_min",
+                                 ["sensor_a", "sensor_b"], preset=custom)
+        legend = ax.get_legend()
+        self.assertAlmostEqual(legend.get_frame().get_alpha(), 0.5)
+        plt.close(fig)
+
+    def test_explicit_controls_override_preset(self):
+        # Explicit grid=False beats the presentation preset's grid default.
+        fig, ax, _ = plot_series(
+            self.series, "elapsed_min", "sensor_a", preset="presentation",
+            controls=AxisControls(grid=False),
+        )
+        fig.canvas.draw()
+        self.assertFalse(any(gl.get_visible()
+                             for gl in ax.get_xgridlines()))
+        plt.close(fig)
+
+        # Explicit grid_alpha beats a custom preset alpha; the preset
+        # alpha applies only while controls keep the 0.3 default.
+        custom = StylePreset(name="a", grid_alpha=0.55)
+        fig, ax, _ = plot_series(self.series, "elapsed_min", "sensor_a",
+                                 preset=custom)
+        fig.canvas.draw()
+        self.assertAlmostEqual(ax.get_xgridlines()[0].get_alpha(), 0.55)
+        plt.close(fig)
+
+        fig, ax, _ = plot_series(
+            self.series, "elapsed_min", "sensor_a", preset=custom,
+            controls=AxisControls(grid_alpha=0.9),
+        )
+        fig.canvas.draw()
+        self.assertAlmostEqual(ax.get_xgridlines()[0].get_alpha(), 0.9)
+        plt.close(fig)
+
+        # Explicit linewidth/color beat preset values.
+        fig, ax, _ = plot_series(
+            self.series, "elapsed_min", "sensor_a", preset="colorblind",
+            linewidth=4.0, color="#123456",
+        )
+        self.assertEqual(ax.lines[0].get_linewidth(), 4.0)
+        from matplotlib.colors import to_hex
+        self.assertEqual(to_hex(ax.lines[0].get_color()), "#123456")
+        plt.close(fig)
+
+    def test_apply_preset_directly(self):
+        fig, ax = plt.subplots()
+        ax.plot(self.series["elapsed_min"], self.series["sensor_a"])
+        ax.legend(["sensor_a"])
+        apply_preset(ax, "presentation")
+        self.assertEqual(ax.xaxis.label.get_size(), 14.0)
+        sizes = {t.get_fontsize() for t in ax.get_legend().get_texts()}
+        self.assertEqual(sizes, {12.0})
+        plt.close(fig)
+
+    def test_preset_applies_to_secondary_axis_fonts(self):
+        fig, _ax, ax2 = plot_series(
+            self.series, "elapsed_min", "sensor_a", y2_name="signal",
+            preset="presentation",
+        )
+        self.assertEqual(ax2.yaxis.label.get_size(), 14.0)
+        plt.close(fig)
+
+    def test_invalid_presets_rejected(self):
+        cases = [
+            ({"name": ""}, "non-empty"),
+            ({"label_fontsize": 0.0}, "label_fontsize"),
+            ({"title_fontsize": -1.0}, "title_fontsize"),
+            ({"tick_labelsize": float("inf")}, "tick_labelsize"),
+            ({"legend_fontsize": -2.0}, "legend_fontsize"),
+            ({"linewidth": 0.0}, "linewidth"),
+            ({"grid_alpha": 1.5}, "grid_alpha"),
+            ({"legend_framealpha": -0.1}, "legend_framealpha"),
+            ({"legend_loc": "middle"}, "legend_loc"),
+            ({"grid": "yes"}, "grid must be"),
+            ({"spines": "no"}, "spines must be"),
+            ({"colors": ()}, "colors"),
+            ({"colors": ("",)}, "colors"),
+        ]
+        for kwargs, match in cases:
+            with self.subTest(match=match):
+                with self.assertRaisesRegex(PresentationError, match):
+                    StylePreset(**kwargs)
+
+    def test_unknown_preset_in_plot_series_rejected(self):
+        with self.assertRaisesRegex(PresentationError, "Unknown preset"):
+            plot_series(self.series, "elapsed_min", "sensor_a",
+                        preset="does-not-exist")
+
+    # ---- figure export -----------------------------------------------
+
+    def _png_size(self, path):
+        import struct
+
+        with open(path, "rb") as fh:
+            header = fh.read(24)
+        # IHDR width/height are big-endian uint32 at offsets 16/20.
+        return struct.unpack(">II", header[16:24])
+
+    def test_export_formats_and_dpi(self):
+        import tempfile
+        from pathlib import Path
+
+        fig, _ax, _ax2 = plot_series(self.series, "elapsed_min", "sensor_a")
+        with tempfile.TemporaryDirectory() as tmp:
+            small = export_figure(fig, Path(tmp) / "a.png", dpi=50)
+            large = export_figure(fig, Path(tmp) / "b.png", dpi=100)
+            self.assertEqual(small.suffix, ".png")
+            w_small, h_small = self._png_size(small)
+            w_large, h_large = self._png_size(large)
+            self.assertEqual((w_large, h_large), (2 * w_small, 2 * h_small))
+
+            svg = export_figure(fig, Path(tmp) / "c.svg")
+            self.assertIn(b"<svg", svg.read_bytes()[:2048])
+
+            pdf = export_figure(fig, Path(tmp) / "d.pdf",
+                                bbox_inches="tight")
+            self.assertTrue(pdf.read_bytes()[:4] == b"%PDF")
+
+            # Explicit format with an extensionless path.
+            bare = export_figure(fig, Path(tmp) / "bare", format="png")
+            self.assertEqual(bare.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+
+            # Parent directories are created.
+            nested = export_figure(fig, Path(tmp) / "x" / "y" / "e.png")
+            self.assertTrue(nested.exists())
+        plt.close(fig)
+
+    def test_export_rejections(self):
+        import tempfile
+
+        fig, _ax, _ax2 = plot_series(self.series, "elapsed_min", "sensor_a")
+        with tempfile.TemporaryDirectory() as tmp:
+            from pathlib import Path
+
+            cases = [
+                ({"path": Path(tmp) / "x.png", "format": "svg"},
+                 "conflicts"),
+                ({"path": Path(tmp) / "x.eps"}, "cannot infer"),
+                ({"path": Path(tmp) / "x.png", "format": "eps"},
+                 "export format must be one of"),
+                ({"path": Path(tmp) / "x.png", "dpi": 0}, "dpi"),
+                ({"path": Path(tmp) / "x.png", "dpi": -5}, "dpi"),
+                ({"path": Path(tmp) / "x.png", "bbox_inches": "pad"},
+                 "bbox_inches"),
+            ]
+            for kwargs, match in cases:
+                with self.subTest(match=match):
+                    with self.assertRaisesRegex(PresentationError, match):
+                        export_figure(fig, **kwargs)
+        plt.close(fig)
+
+    def test_plot_series_save_path_uses_export_validation(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "series.svg"
+            fig, _ax, _ax2 = plot_series(self.series, "elapsed_min",
+                                         "sensor_a", save_path=target)
+            self.assertTrue(target.exists())
+            self.assertIn(b"<svg", target.read_bytes()[:2048])
+            plt.close(fig)
+            with self.assertRaisesRegex(PresentationError, "cannot infer"):
+                plot_series(self.series, "elapsed_min", "sensor_a",
+                            save_path=Path(tmp) / "series.eps")
 
 
 if __name__ == "__main__":
