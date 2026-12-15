@@ -14,7 +14,10 @@ import os
 import tempfile
 import unittest
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+try:
+    from .qtTestBase import HAS_QT
+except ImportError:  # direct-module execution fallback
+    from qtTestBase import HAS_QT
 
 try:
     from uilib.inertDocument import (
@@ -26,8 +29,6 @@ try:
         saveDocument,
         validateEnvelope,
     )
-
-    HAS_QT = True
 except ImportError:  # pragma: no cover - exercised only without PyQt6
     HAS_QT = False
 
