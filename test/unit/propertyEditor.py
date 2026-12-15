@@ -24,12 +24,13 @@ except ImportError:  # direct-module execution fallback
     from qtTestBase import HAS_QT, QtTestCase
 
 try:
-    from PyQt6.QtWidgets import QApplication, QLabel, QSpinBox, QWidget
+    from PyQt6.QtWidgets import QApplication, QLabel, QMainWindow, QSpinBox, QWidget
 
     import motorlib.grains
     import motorlib.nozzle
     import motorlib.properties
     from uilib.widgets.collectionEditor import CollectionEditor
+    from uilib.widgets.grainPreviewWidget import GrainPreviewWidget
     from uilib.widgets.motorEditor import MotorEditor
     from uilib.widgets.numericTextEditor import NumericTextEditor
     from uilib.widgets.propertyEditor import PropertyEditor
@@ -185,10 +186,8 @@ class TestDiagramAlignment(QtTestCase):
     absurdly wide on large windows (grain preview is square)."""
 
     def _make_editor(self, obj, width=560, height=640):
-        # Preview widgets assume the App QApplication subclass
-        # (isDarkMode); shim it for the plain test application.
-        if not hasattr(QApplication, "isDarkMode"):
-            QApplication.isDarkMode = lambda self: False
+        # No isDarkMode shim: preview widgets must tolerate the
+        # plain test QApplication (regression guard).
         parent = QWidget()
         parent.resize(width, height)
         editor = MotorEditor(parent)
@@ -237,6 +236,71 @@ class TestDiagramAlignment(QtTestCase):
         self.assertGreaterEqual(preview.width(), 175)
         self._assert_centered(preview)
         self._close(parent)
+
+    def test_nozzle_preview_refits_on_resize(self):
+        # Regression: diagram scale went stale when the pane was
+        # resized (rescale only ran on load/tab change). The fit is
+        # height-bound at the preview's fixed height, so assert the
+        # resize handler schedules a refit (and the initial fit is
+        # sane) rather than a particular scale after width changes.
+        from PyQt6.QtCore import QSize
+        from PyQt6.QtGui import QResizeEvent
+
+        nozzle = motorlib.nozzle.Nozzle()
+        nozzle.props["throat"].setValue(0.05)
+        nozzle.props["exit"].setValue(0.1)
+        nozzle.props["efficiency"].setValue(0.8)
+        parent, editor = self._make_editor(nozzle, width=560, height=900)
+        preview = editor.nozzlePreview
+        view = preview.ui.tabCrossSection
+        scene_rect = preview.scene.sceneRect()
+        self.assertGreater(scene_rect.width(), 0)  # valid geometry drawn
+        expected = min(view.viewport().width() / scene_rect.width(),
+                       view.viewport().height() / scene_rect.height())
+        self.assertAlmostEqual(view.transform().m11(), expected, delta=0.05 * expected)
+
+        calls = []
+        original_rescale = preview.rescale
+        preview.rescale = lambda: (calls.append(1), original_rescale())
+        preview.resizeEvent(QResizeEvent(QSize(320, 175), QSize(440, 175)))
+        for _ in range(10):
+            QApplication.processEvents()
+        self.assertTrue(calls)  # resize scheduled a refit
+        self._close(parent)
+
+    def test_grain_preview_failure_surfaced(self):
+        # Regression: _genData exceptions died silently in the
+        # worker thread, leaving blank preview tabs. A default
+        # (zero-valued) BATES grain raises in getRegressionData.
+        widget = GrainPreviewWidget()
+        widget.show()
+        QApplication.processEvents()
+        widget._genData(motorlib.grains.grainTypes["BATES"]())
+        QApplication.processEvents()
+        alerts = widget.ui.tabAlerts
+        self.assertGreater(alerts.count(), 0)
+        self.assertIn("Preview generation failed", alerts.item(0).text())
+        self.assertEqual(widget.ui.tabWidget.currentIndex(), 0)  # Alerts tab
+        widget.close()
+        widget.deleteLater()
+        QApplication.processEvents()
+
+    def test_main_window_ui_motor_editor_layout(self):
+        # Regression (startup QLayout warning): MainWindow.ui used
+        # to give MotorEditor an empty layout that clashed with
+        # CollectionEditor's own; the editor must keep exactly its
+        # code-created layout (with the .ui's 4px left margin).
+        from uilib.views.MainWindow_ui import Ui_MainWindow
+
+        win = QMainWindow()
+        ui = Ui_MainWindow()
+        ui.setupUi(win)
+        editor = ui.motorEditor
+        self.assertIsNotNone(editor.layout())
+        self.assertEqual(editor.layout().contentsMargins().left(), 4)
+        win.close()
+        win.deleteLater()
+        QApplication.processEvents()
 
 
 if __name__ == "__main__":

@@ -1,10 +1,10 @@
 from itertools import cycle
+
 import numpy as np
-
-from PyQt6.QtWidgets import QApplication
-
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
+from PyQt6.QtWidgets import QApplication
+
 
 class GrainPreviewGraph(FigureCanvas):
     def __init__(self):
@@ -46,7 +46,9 @@ class GrainPreviewGraph(FigureCanvas):
         self.draw()
 
     def showImage(self, image):
-        isDarkMode = QApplication.instance() and QApplication.instance().isDarkMode()
+        # isDarkMode() exists only on the App QApplication subclass.
+        app = QApplication.instance()
+        isDarkMode = bool(app is not None and getattr(app, "isDarkMode", lambda: False)())
         # Image is an array core is 0, any other value is propellant
         # Cast it to a bool so core is 0, propellant is 1
         np.ma.set_fill_value(image, 0)

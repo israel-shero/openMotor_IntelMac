@@ -13,6 +13,10 @@ class MotorEditor(CollectionEditor):
     def __init__(self, parent):
         super().__init__(parent, True)
 
+        # Preserve the 4px left margin the (now removed) empty
+        # .ui layout on motorEditor used to specify.
+        self.layout().setContentsMargins(4, -1, -1, -1)
+
         self.expRatioLabel = QLabel("Expansion ratio: -")
         self.expRatioLabel.hide()
         self.stats.addWidget(self.expRatioLabel)

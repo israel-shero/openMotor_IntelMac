@@ -11,6 +11,7 @@ from ..views.GrainPreview_ui import Ui_GrainPreview
 class GrainPreviewWidget(QWidget):
 
     previewReady = pyqtSignal(tuple)
+    previewFailed = pyqtSignal(str)
 
     def __init__(self):
         super().__init__()
@@ -27,6 +28,7 @@ class GrainPreviewWidget(QWidget):
         self.ui.tabWidget.currentChanged.connect(self.onTabChanged)
 
         self.previewReady.connect(self.updateView)
+        self.previewFailed.connect(self._onPreviewFailed)
 
     # INT-03 follow-up: grains are round, so the preview is square
     # (width == height) instead of a wide strip. The matplotlib
@@ -70,8 +72,22 @@ class GrainPreviewWidget(QWidget):
         dataThread.start()
 
     def _genData(self, grain):
-        out = grain.getRegressionData(250, coreBlack=False)
+        # Surface generation failures instead of dying silently in
+        # the worker thread (blank preview tabs, no explanation).
+        try:
+            out = grain.getRegressionData(250, coreBlack=False)
+        except Exception as exc:
+            self.previewFailed.emit("{}: {}".format(type(exc).__name__, exc))
+            return
         self.previewReady.emit(out)
+
+    def _onPreviewFailed(self, message):
+        self.ui.tabAlerts.addItem(
+            "Preview generation failed: {}".format(message))
+        self.ui.tabFace.cleanup()
+        self.ui.tabRegression.cleanup()
+        self.ui.tabAreaGraph.cleanup()
+        self.ui.tabWidget.setCurrentIndex(0)
 
     def updateView(self, data):
         coreIm, regImage, contours, contourLengths = data
