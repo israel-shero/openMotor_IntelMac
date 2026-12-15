@@ -1,11 +1,14 @@
 from threading import Thread
 
-from PyQt6.QtCore import QObject
-from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtCore import QObject, pyqtSignal
 
+from motorlib import solvers
+from motorlib.simResult import SimAlert, SimAlertLevel, SimAlertType, SimulationResult
+
+from .logger import logger
 from .widgets.simulationAlertsDialog import SimulationAlertsDialog
 from .widgets.simulationProgressDialog import SimulationProgressDialog
-from .logger import logger
+
 
 class SimulationManager(QObject):
 
@@ -34,6 +37,15 @@ class SimulationManager(QObject):
     def setPreferences(self, preferences):
         self.preferences = preferences
 
+    def activeSolverName(self):
+        """The active solver name (single source of truth: Preferences).
+        Falls back to the quasi-steady solver when unset / unregistered."""
+        name = (getattr(self.preferences, 'activeSolver', solvers.QUASI_STEADY)
+                if self.preferences is not None else solvers.QUASI_STEADY)
+        if solvers.get_solver(name) is None:
+            name = solvers.QUASI_STEADY
+        return name
+
     def runSimulation(self, motor, show=True): # Show sets if the results will be reported on newSimulationResult and shown in UI
         logger.log('Running simulation')
         self.motor = motor
@@ -43,7 +55,27 @@ class SimulationManager(QObject):
         self.currentSimThread.start()
 
     def _simThread(self, show):
-        simRes = self.motor.runSimulation(self.updateProgressBar)
+        # INT-04: resolve the active solver via the registry. Per-solver
+        # run-config dicts (Preferences / per-motor pages) are a follow-up;
+        # config stays None here, which the quasi-steady wrapper ignores
+        # and plugin solvers treat as "use defaults".
+        name = self.activeSolverName()
+        solver = solvers.get_solver(name)
+        try:
+            if solver is None:
+                simRes = self.motor.runSimulation(self.updateProgressBar)
+            else:
+                simRes = solver.simulate(
+                    self.motor, config=None, callback=self.updateProgressBar)
+        except Exception as exc:
+            # A solver (e.g. the srm_1d transient backend) may raise — surface
+            # it as a failed result with an alert rather than hanging the
+            # progress dialog, which only hides on simulationDone.
+            logger.error('Solver "{}" failed: {}'.format(name, exc))
+            simRes = SimulationResult(self.motor)
+            simRes.addAlert(SimAlert(
+                SimAlertLevel.ERROR, SimAlertType.VALUE,
+                'Solver "{}" failed: {}'.format(name, exc), 'Solver'))
         self.simulationDone.emit(simRes)
         if simRes.success and show:
             logger.log('Simulation succeeded')

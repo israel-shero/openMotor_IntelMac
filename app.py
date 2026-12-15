@@ -8,7 +8,7 @@ from PyQt6.QtGui import QIcon
 from PyQt6.QtCore import Qt
 
 import motorlib
-from motorlib import simResult
+from motorlib import simResult, solvers
 from uilib import preferencesManager, propellantManager, simulationManager, fileManager, toolManager
 from uilib import importExportManager
 import uilib.widgets.mainWindow
@@ -28,6 +28,11 @@ class App(QApplication):
             plt.style.use('dark_background')
             mpl.rcParams['axes.facecolor'] = '1e1e1e'
             mpl.rcParams['figure.facecolor'] = '1e1e1e'
+
+        # INT-04: discover external solver plugins (e.g. srm_1d transient)
+        # so they self-register. Best-effort: quasi-steady remains the
+        # only solver when the plugin or its deps are absent.
+        solvers.discover_external_solvers()
 
         self.preferencesManager = uilib.preferencesManager.PreferencesManager()
 
