@@ -9,3 +9,4 @@ from .notesEditor import *
 from .workspaceRecovery import *
 from .errorPresentation import *
 from .inertDocument import *
+from .editorHelp import *
