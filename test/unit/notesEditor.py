@@ -10,10 +10,12 @@ unrelated record contents.
 
 import copy
 import json
-import os
 import unittest
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+try:
+    from .qtTestBase import HAS_QT, QtTestCase
+except ImportError:  # direct-module execution fallback
+    from qtTestBase import HAS_QT, QtTestCase
 
 try:
     from PyQt6.QtTest import QTest
@@ -29,20 +31,8 @@ try:
         withNotes,
         withoutNotes,
     )
-
-    HAS_QT = True
 except ImportError:  # pragma: no cover - exercised only without PyQt6
     HAS_QT = False
-
-
-_app = None
-
-
-def _ensure_app():
-    global _app
-    if _app is None:
-        _app = QApplication.instance() or QApplication([])
-    return _app
 
 
 def _sample_record():
@@ -161,12 +151,8 @@ class TestNotesSerialization(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_QT, "PyQt6 not available")
-class TestNotesEditorWidget(unittest.TestCase):
+class TestNotesEditorWidget(QtTestCase):
     """Widget behaviour: load, edit, emit, apply without mutation."""
-
-    @classmethod
-    def setUpClass(cls):
-        _ensure_app()
 
     def setUp(self):
         self.widget = NotesEditor()

@@ -8,10 +8,12 @@ standalone NumericTextEditor allows ordinary insertion, replacement,
 deletion and keyboard navigation on prefilled fields.
 """
 
-import os
 import unittest
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+try:
+    from .qtTestBase import HAS_QT, QtTestCase
+except ImportError:  # direct-module execution fallback
+    from qtTestBase import HAS_QT, QtTestCase
 
 try:
     from PyQt6.QtCore import Qt
@@ -22,28 +24,12 @@ try:
         NumericTextEditor,
         parseNumberExpression,
     )
-
-    HAS_QT = True
 except ImportError:  # pragma: no cover - exercised only without PyQt6
     HAS_QT = False
 
 
-_app = None
-
-
-def _ensure_app():
-    global _app
-    if _app is None:
-        _app = QApplication.instance() or QApplication([])
-    return _app
-
-
 @unittest.skipUnless(HAS_QT, "PyQt6 not available")
-class TestNumericTextEditor(unittest.TestCase):
-
-    @classmethod
-    def setUpClass(cls):
-        _ensure_app()
+class TestNumericTextEditor(QtTestCase):
 
     def setUp(self):
         self.widget = NumericTextEditor(value=0.0)
@@ -243,12 +229,8 @@ class TestNumericTextEditor(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_QT, "PyQt6 not available")
-class TestFractionUnitEditor(unittest.TestCase):
+class TestFractionUnitEditor(QtTestCase):
     """UX-08: fractional/expression entry and per-field unit selector."""
-
-    @classmethod
-    def setUpClass(cls):
-        _ensure_app()
 
     def setUp(self):
         self.widget = NumericTextEditor(value=0.0)

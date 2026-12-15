@@ -9,10 +9,12 @@ keyboard traversal, and the help catalog lists entries with working
 selection. No motor-parameter explanations are involved.
 """
 
-import os
 import unittest
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+try:
+    from .qtTestBase import HAS_QT, QtTestCase
+except ImportError:  # direct-module execution fallback
+    from qtTestBase import HAS_QT, QtTestCase
 
 try:
     from PyQt6.QtCore import Qt
@@ -54,30 +56,14 @@ try:
         detail="Stores the form values. Shortcut: Ctrl+S.",
         shortcut="Ctrl+S",
     )
-
-    HAS_QT = True
 except ImportError:  # pragma: no cover - exercised only without PyQt6
     NAME_ENTRY = None
     SAVE_ENTRY = None
     HAS_QT = False
 
 
-_app = None
-
-
-def _ensure_app():
-    global _app
-    if _app is None:
-        _app = QApplication.instance() or QApplication([])
-    return _app
-
-
 @unittest.skipUnless(HAS_QT, "PyQt6 not available")
-class TestHelpBinding(unittest.TestCase):
-
-    @classmethod
-    def setUpClass(cls):
-        _ensure_app()
+class TestHelpBinding(QtTestCase):
 
     def setUp(self):
         self.window = QWidget()
@@ -130,11 +116,7 @@ class TestHelpBinding(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_QT, "PyQt6 not available")
-class TestActionsAndShortcuts(unittest.TestCase):
-
-    @classmethod
-    def setUpClass(cls):
-        _ensure_app()
+class TestActionsAndShortcuts(QtTestCase):
 
     def setUp(self):
         self.window = QWidget()
@@ -184,11 +166,7 @@ class TestActionsAndShortcuts(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_QT, "PyQt6 not available")
-class TestTabChainAndCatalog(unittest.TestCase):
-
-    @classmethod
-    def setUpClass(cls):
-        _ensure_app()
+class TestTabChainAndCatalog(QtTestCase):
 
     def setUp(self):
         self.window = QWidget()
@@ -272,12 +250,8 @@ class TestTabChainAndCatalog(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_QT, "PyQt6 not available")
-class TestSyntheticFormIntegration(unittest.TestCase):
+class TestSyntheticFormIntegration(QtTestCase):
     """All pieces together on one synthetic form (no motor semantics)."""
-
-    @classmethod
-    def setUpClass(cls):
-        _ensure_app()
 
     def test_form_help_tab_order_and_shortcut(self):
         window = QWidget()
