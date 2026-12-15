@@ -18,7 +18,12 @@ class CollectionEditor(QWidget):
         self.preferences = None
 
         self.propertyEditors = {}
-        self.setLayout(QVBoxLayout())
+        # Only install our layout if the widget does not already
+        # have one (MainWindow.ui gives MotorEditor its own empty
+        # layout; setting another triggers a QLayout startup
+        # warning and discards the .ui margins).
+        if self.layout() is None:
+            self.setLayout(QVBoxLayout())
         self.layout().setSpacing(0)
 
         self.form = QFormLayout()

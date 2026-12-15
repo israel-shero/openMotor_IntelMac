@@ -1,11 +1,13 @@
 from math import radians, tan
 
-from PyQt6.QtWidgets import QWidget, QApplication, QGraphicsScene, QGraphicsPolygonItem
-from PyQt6.QtGui import QPolygonF, QBrush
 from PyQt6.QtCore import QPointF, Qt, QTimer
+from PyQt6.QtGui import QBrush, QPolygonF
+from PyQt6.QtWidgets import QApplication, QGraphicsPolygonItem, QGraphicsScene, QWidget
 
 import motorlib
+
 from ..views.NozzlePreview_ui import Ui_NozzlePreview
+
 
 class NozzlePreviewWidget(QWidget):
     def __init__(self):
@@ -15,7 +17,10 @@ class NozzlePreviewWidget(QWidget):
 
         self.brush = QBrush()
 
-        if QApplication.instance() and QApplication.instance().isDarkMode():
+        # isDarkMode() exists only on the App QApplication subclass;
+        # guard with getattr so plain QApplication embedding works.
+        app = QApplication.instance()
+        if app is not None and getattr(app, "isDarkMode", lambda: False)():
             self.brush.setColor(Qt.GlobalColor.lightGray)
 
         self.brush.setStyle(Qt.BrushStyle.SolidPattern)
@@ -55,8 +60,11 @@ class NozzlePreviewWidget(QWidget):
         outerRad = 1.25 * exitRad
 
         # If they have a grain diameter, base the nozzle radius on that instead
-        if QApplication.instance() and QApplication.instance().fileManager:
-            motor = QApplication.instance().fileManager.getCurrentMotor()
+        # (fileManager exists only on the App QApplication subclass).
+        app = QApplication.instance()
+        file_manager = getattr(app, "fileManager", None) if app is not None else None
+        if file_manager:
+            motor = file_manager.getCurrentMotor()
             if len(motor.grains) > 0:
                 outerRad = motor.grains[0].getProperty('diameter') / 2
 
@@ -101,5 +109,14 @@ class NozzlePreviewWidget(QWidget):
         QTimer.singleShot(0, self.rescale) # I really don't know why this "delay" is needed
 
     def rescale(self):
-        self.scene.setSceneRect(self.scene.itemsBoundingRect())
+        rect = self.scene.itemsBoundingRect()
+        if rect.isEmpty():
+            return
+        self.scene.setSceneRect(rect)
         self.ui.tabCrossSection.fitInView(self.scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+
+    def resizeEvent(self, event):
+        # Refit when the preview is resized (window/pane resize);
+        # deferred so the graphics view has its new viewport size.
+        super().resizeEvent(event)
+        QTimer.singleShot(0, self.rescale)

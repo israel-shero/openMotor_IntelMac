@@ -44,11 +44,15 @@ class PropertyEditor(QWidget):
                 self.editor = NumericTextEditor(
                     self, value=prop.getValue(),
                     minimum=prop.min, maximum=prop.max, suffix=suffix)
-            # Readable floors (UX-09): the line edit never squeezes
-            # below ~12 digits and the unit selector always fits its
-            # widest unit label, so values are not cropped when the
-            # editor pane is narrow.
-            applyReadableMinimum(self.editor.lineEdit(), 12)
+            # Readable floors (UX-09/INT-03): the line edit never
+            # squeezes below its current display text (long values
+            # and long unit suffixes included, minimum ~12 digits)
+            # and the unit selector always fits its widest unit
+            # label, so values are not cropped when the editor pane
+            # is narrow.
+            applyReadableMinimum(
+                self.editor.lineEdit(),
+                max(12, len(self.editor.text()) + 2))
             selector = self.editor.unitSelector()
             if selector is not None:
                 selector.setSizeAdjustPolicy(
