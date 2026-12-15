@@ -1,8 +1,8 @@
-from PyQt6.QtWidgets import QWidget, QFormLayout, QVBoxLayout, QHBoxLayout
-from PyQt6.QtWidgets import QLabel, QPushButton
-from PyQt6.QtWidgets import QSpacerItem, QSizePolicy
 from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtWidgets import QFormLayout, QHBoxLayout, QPushButton, QSizePolicy, QSpacerItem, QVBoxLayout, QWidget
 
+from .editorHelp import labelFor
+from .numericTextEditor import NumericTextEditor
 from .propertyEditor import PropertyEditor
 
 
@@ -70,7 +70,13 @@ class CollectionEditor(QWidget):
         for prop in obj.props:
             self.propertyEditors[prop] = PropertyEditor(self, obj.props[prop], self.preferences)
             self.propertyEditors[prop].valueChanged.connect(self.propertyUpdate)
-            label = QLabel('{}:'.format(obj.props[prop].dispName))
+            # INT-02: buddied label (UX-05) — click focuses the field
+            # and the label text becomes its accessible name. Composite
+            # numeric editors buddy their inner line edit.
+            field = self.propertyEditors[prop].editor
+            if isinstance(field, NumericTextEditor):
+                field = field.lineEdit()
+            label = labelFor('{}:'.format(obj.props[prop].dispName), field, parent=self)
             label.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
             self.form.addRow(label, self.propertyEditors[prop])
         if self.buttons:
