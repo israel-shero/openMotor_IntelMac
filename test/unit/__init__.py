@@ -6,3 +6,4 @@ from .grains import *
 from .presentation import *
 from .numericTextEditor import *
 from .notesEditor import *
+from .workspaceRecovery import *
