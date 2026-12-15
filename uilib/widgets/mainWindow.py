@@ -1,12 +1,15 @@
 import sys
 from threading import Thread
 
-from PyQt6.QtWidgets import QMainWindow, QTableWidgetItem, QHeaderView
 from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QHeaderView, QLabel, QMainWindow, QTableWidgetItem
 
 import motorlib
 import uilib.widgets.aboutDialog
 from uilib.views.MainWindow_ui import Ui_MainWindow
+
+from .responsiveLayout import textWidthPx
+
 
 class Window(QMainWindow):
     def __init__(self, app):
@@ -64,6 +67,12 @@ class Window(QMainWindow):
     def setupMotorStats(self):
         for label in self.motorStatLabels:
             label.setText("-")
+            # INT-03: floor each caption label (``<value>Text`` in the
+            # .ui layout) at its text width so results captions are
+            # not cropped at large fonts or narrow window widths.
+            caption = self.findChild(QLabel, label.objectName() + "Text")
+            if caption is not None and caption.text():
+                caption.setMinimumWidth(textWidthPx(caption, caption.text()) + 8)
 
     def doubleClickGrainSelector(self):
         self.editGrain()

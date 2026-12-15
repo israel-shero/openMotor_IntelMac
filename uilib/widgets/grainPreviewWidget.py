@@ -1,15 +1,17 @@
 from threading import Thread
 
+from PyQt6.QtCore import QSize, pyqtSignal
 from PyQt6.QtWidgets import QWidget
-from PyQt6.QtCore import pyqtSignal
 
 import motorlib
 
 from ..views.GrainPreview_ui import Ui_GrainPreview
 
+
 class GrainPreviewWidget(QWidget):
 
     previewReady = pyqtSignal(tuple)
+    previewFailed = pyqtSignal(str)
 
     def __init__(self):
         super().__init__()
@@ -26,6 +28,24 @@ class GrainPreviewWidget(QWidget):
         self.ui.tabWidget.currentChanged.connect(self.onTabChanged)
 
         self.previewReady.connect(self.updateView)
+        self.previewFailed.connect(self._onPreviewFailed)
+
+    # INT-03 follow-up: grains are round, so the preview is square
+    # (width == height) instead of a wide strip. The matplotlib
+    # canvases report a large 662x533 size hint that would otherwise
+    # dominate the layout, so report a square hint directly.
+    # MotorEditor caps width at 330px and pins height at 330px
+    # (Fixed vertical policy sizes to the explicit minimum), which
+    # is what actually enforces the square at normal pane widths.
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return max(175, min(int(width), 330))
+
+    def sizeHint(self):
+        side = max(175, min(self.width() or 330, 330))
+        return QSize(side, side)
 
     def loadGrain(self, grain):
         geomAlerts = grain.getGeometryErrors()
@@ -52,8 +72,22 @@ class GrainPreviewWidget(QWidget):
         dataThread.start()
 
     def _genData(self, grain):
-        out = grain.getRegressionData(250, coreBlack=False)
+        # Surface generation failures instead of dying silently in
+        # the worker thread (blank preview tabs, no explanation).
+        try:
+            out = grain.getRegressionData(250, coreBlack=False)
+        except Exception as exc:
+            self.previewFailed.emit("{}: {}".format(type(exc).__name__, exc))
+            return
         self.previewReady.emit(out)
+
+    def _onPreviewFailed(self, message):
+        self.ui.tabAlerts.addItem(
+            "Preview generation failed: {}".format(message))
+        self.ui.tabFace.cleanup()
+        self.ui.tabRegression.cleanup()
+        self.ui.tabAreaGraph.cleanup()
+        self.ui.tabWidget.setCurrentIndex(0)
 
     def updateView(self, data):
         coreIm, regImage, contours, contourLengths = data

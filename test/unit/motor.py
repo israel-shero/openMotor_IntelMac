@@ -1,7 +1,9 @@
 import unittest
-import motorlib.motor
+
 import motorlib.grains
+import motorlib.motor
 import motorlib.propellant
+
 
 class TestMotorMethods(unittest.TestCase):
 
@@ -56,6 +58,14 @@ class TestMotorMethods(unittest.TestCase):
             ]
         })
         self.assertAlmostEqual(tm.calcIdealPressure([0], 0), 4050196, 0)
+
+    def test_default_timestep(self):
+        # INT-03: new motors default to a 0.001 s timestep (the
+        # property range is unchanged at [0.0001, 0.1]).
+        tc = motorlib.motor.MotorConfig()
+        self.assertAlmostEqual(tc.getProperty("timestep"), 0.001)
+        self.assertAlmostEqual(
+            motorlib.motor.Motor().config.getProperty("timestep"), 0.001)
 
 if __name__ == '__main__':
     unittest.main()

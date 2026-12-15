@@ -1,6 +1,7 @@
-from PyQt6.QtWidgets import QLabel, QApplication
-from PyQt6.QtGui import QPixmap, QImage
 import numpy as np
+from PyQt6.QtGui import QImage, QPixmap
+from PyQt6.QtWidgets import QApplication, QLabel
+
 
 class GrainImageWidget(QLabel):
     def showImage(self, image):
@@ -9,8 +10,10 @@ class GrainImageWidget(QLabel):
         image = image.astype(np.uint8) * 255
         height, width = image.shape
 
-        # Invert colors in dark mode
-        if QApplication.instance() and QApplication.instance().isDarkMode():
+        # Invert colors in dark mode (isDarkMode exists only on the
+        # App QApplication subclass; guard for plain QApplication).
+        app = QApplication.instance()
+        if app is not None and getattr(app, "isDarkMode", lambda: False)():
             image[image == 255] = 30
             image[image == 0] = 192
 
