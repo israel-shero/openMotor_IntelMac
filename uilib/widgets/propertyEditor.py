@@ -1,13 +1,13 @@
-import math
-
-from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLineEdit, QCheckBox
-from PyQt6.QtWidgets import QDoubleSpinBox, QSpinBox, QComboBox
-from PyQt6.QtCore import pyqtSignal, Qt
+from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtWidgets import QCheckBox, QComboBox, QLineEdit, QSpinBox, QVBoxLayout, QWidget
 
 import motorlib
 
+from .numericTextEditor import NumericTextEditor
 from .polygonEditor import PolygonEditor
+from .responsiveLayout import applyReadableMinimum
 from .tabularEditor import TabularEditor
+
 
 class PropertyEditor(QWidget):
 
@@ -27,18 +27,34 @@ class PropertyEditor(QWidget):
             self.dispUnit = self.prop.unit
 
         if isinstance(prop, motorlib.properties.FloatProperty):
-            self.editor = QDoubleSpinBox()
-
-            self.editor.setSuffix(' {}'.format(self.dispUnit))
-
-            convMin = motorlib.units.convert(self.prop.min, self.prop.unit, self.dispUnit)
-            convMax = motorlib.units.convert(self.prop.max, self.prop.unit, self.dispUnit)
-            self.editor.setRange(convMin, convMax)
-
-            self.editor.setDecimals(8) # Large number of decimals for now while I pick a better method
-            self.editor.setSingleStep(10 ** (int(math.log(convMax, 10) - 4)))
-
-            self.editor.setValue(motorlib.units.convert(self.prop.getValue(), prop.unit, self.dispUnit))
+            # INT-02: float properties use the generic numeric text
+            # editor (UX-01/08) wired at this boundary. Canonical
+            # values/bounds stay in prop.unit; the display unit starts
+            # at the preference unit and can be changed per field.
+            units = motorlib.units.getAllConversions(prop.unit)
+            if len(units) > 1 and prop.unit in units and self.dispUnit in units:
+                self.editor = NumericTextEditor(
+                    self, value=prop.getValue(),
+                    minimum=prop.min, maximum=prop.max,
+                    units=units, unit=self.dispUnit,
+                    canonicalUnit=prop.unit,
+                    unitConverter=motorlib.units.convert)
+            else:
+                suffix = ' {}'.format(self.dispUnit) if self.dispUnit else ''
+                self.editor = NumericTextEditor(
+                    self, value=prop.getValue(),
+                    minimum=prop.min, maximum=prop.max, suffix=suffix)
+            # Readable floors (UX-09): the line edit never squeezes
+            # below ~12 digits and the unit selector always fits its
+            # widest unit label, so values are not cropped when the
+            # editor pane is narrow.
+            applyReadableMinimum(self.editor.lineEdit(), 12)
+            selector = self.editor.unitSelector()
+            if selector is not None:
+                selector.setSizeAdjustPolicy(
+                    QComboBox.SizeAdjustPolicy.AdjustToContents)
+                selector.setMinimumContentsLength(
+                    max(len(u) for u in self.editor.units()))
             self.editor.valueChanged.connect(self.valueChanged.emit)
             self.layout().addWidget(self.editor)
 
@@ -94,7 +110,9 @@ class PropertyEditor(QWidget):
 
     def getValue(self):
         if isinstance(self.prop, motorlib.properties.FloatProperty):
-            return motorlib.units.convert(self.editor.value(), self.dispUnit, self.prop.unit)
+            # NumericTextEditor.value() is already in canonical
+            # (prop.unit) units, including any per-field unit switch.
+            return self.editor.value()
 
         if isinstance(self.prop, motorlib.properties.IntProperty):
             return motorlib.units.convert(self.editor.value(), self.dispUnit, self.prop.unit)

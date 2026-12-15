@@ -11,4 +11,5 @@ from .errorPresentation import *
 from .inertDocument import *
 from .editorHelp import *
 from .responsiveLayout import *
+from .propertyEditor import *
 from .layoutGuard import *
