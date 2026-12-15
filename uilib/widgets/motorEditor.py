@@ -27,14 +27,27 @@ class MotorEditor(CollectionEditor):
 
         # INT-03: diagrams stay inline with the text inputs. The
         # previews are fixed at 330px wide by their .ui definitions,
-        # so they no longer line up with the (wider) editor fields;
-        # let them stretch horizontally to the stats/form width.
-        # Vertical size stays fixed as before.
-        for preview in (self.grainPreview, self.nozzlePreview):
-            preview.setSizePolicy(
-                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            preview.setMinimumWidth(0)
-            preview.setMaximumWidth(16777215)
+        # so they no longer line up with the (wider) editor fields.
+        # Follow-up: unbounded stretching made them far too wide on
+        # large windows. The grain preview is square (round grains;
+        # see GrainPreviewWidget.sizeHint) at 330px tall pinned --
+        # Fixed vertical policy sizes to the explicit minimum, so
+        # min == max == 330 -- and capped at 330px wide; the
+        # (elongated) nozzle preview is capped at 440px wide with
+        # its original fixed 175px height. On narrow panes the grain
+        # preview stays 330px tall (a tall rectangle, never wide).
+        grain_policy = QSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.grainPreview.setSizePolicy(grain_policy)
+        self.grainPreview.setMinimumWidth(0)
+        self.grainPreview.setMaximumWidth(330)
+        self.grainPreview.setMinimumHeight(330)
+        self.grainPreview.setMaximumHeight(330)
+
+        self.nozzlePreview.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.nozzlePreview.setMinimumWidth(0)
+        self.nozzlePreview.setMaximumWidth(440)
 
         self.objType = None
 

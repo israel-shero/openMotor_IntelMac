@@ -26,6 +26,7 @@ except ImportError:  # direct-module execution fallback
 try:
     from PyQt6.QtWidgets import QApplication, QLabel, QSpinBox, QWidget
 
+    import motorlib.grains
     import motorlib.nozzle
     import motorlib.properties
     from uilib.widgets.collectionEditor import CollectionEditor
@@ -180,29 +181,50 @@ class TestCollectionEditorLabelBuddy(QtTestCase):
 
 @unittest.skipUnless(HAS_QT and HAS_EDITOR, "PyQt6/property editors unavailable")
 class TestDiagramAlignment(QtTestCase):
-    """INT-03: previews stay inline (full stats width) with inputs."""
+    """INT-03: previews stay inline with inputs, without getting
+    absurdly wide on large windows (grain preview is square)."""
 
-    def test_nozzle_preview_stretches_to_stats_width(self):
+    def _make_editor(self, obj, width=560, height=640):
         # Preview widgets assume the App QApplication subclass
         # (isDarkMode); shim it for the plain test application.
         if not hasattr(QApplication, "isDarkMode"):
             QApplication.isDarkMode = lambda self: False
         parent = QWidget()
-        parent.resize(560, 640)
+        parent.resize(width, height)
         editor = MotorEditor(parent)
-        editor.resize(560, 640)
+        editor.resize(width, height)
         editor.setPreferences(None)
-        editor.loadObject(motorlib.nozzle.Nozzle())
+        editor.loadObject(obj)
         parent.show()
         editor.show()
         QApplication.processEvents()
-        preview = editor.nozzlePreview
-        self.assertTrue(preview.isVisible())
-        self.assertGreater(preview.width(), 330)  # beyond fixed .ui size
-        self.assertEqual(preview.width(), editor.stats.geometry().width())
+        return parent, editor
+
+    def _close(self, parent):
         parent.close()
         parent.deleteLater()
         QApplication.processEvents()
+
+    def test_nozzle_preview_capped(self):
+        parent, editor = self._make_editor(motorlib.nozzle.Nozzle())
+        preview = editor.nozzlePreview
+        self.assertTrue(preview.isVisible())
+        stats_width = editor.stats.geometry().width()
+        self.assertGreater(stats_width, 440)  # room to exceed the cap
+        self.assertEqual(preview.width(), 440)  # capped, not stats-wide
+        self.assertGreater(preview.width(), 330)  # beyond fixed .ui size
+        self._close(parent)
+
+    def test_grain_preview_is_square(self):
+        # INT-03 follow-up: round grains -> square preview, capped.
+        grain = motorlib.grains.grainTypes["BATES"]()
+        parent, editor = self._make_editor(grain)
+        preview = editor.grainPreview
+        self.assertTrue(preview.isVisible())
+        self.assertEqual(preview.width(), preview.height())  # square
+        self.assertLessEqual(preview.width(), 330)  # capped
+        self.assertGreaterEqual(preview.width(), 175)
+        self._close(parent)
 
 
 if __name__ == "__main__":
