@@ -1,4 +1,4 @@
-from PyQt6.QtWidgets import QLabel, QSizePolicy
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QWidget
 
 import motorlib.grain
 import motorlib.motor
@@ -19,11 +19,11 @@ class MotorEditor(CollectionEditor):
 
         self.grainPreview = GrainPreviewWidget()
         self.grainPreview.hide()
-        self.stats.addWidget(self.grainPreview)
+        self._addCenteredPreview(self.grainPreview)
 
         self.nozzlePreview = NozzlePreviewWidget()
         self.nozzlePreview.hide()
-        self.stats.addWidget(self.nozzlePreview)
+        self._addCenteredPreview(self.nozzlePreview)
 
         # INT-03: diagrams stay inline with the text inputs. The
         # previews are fixed at 330px wide by their .ui definitions,
@@ -36,6 +36,9 @@ class MotorEditor(CollectionEditor):
         # (elongated) nozzle preview is capped at 440px wide with
         # its original fixed 175px height. On narrow panes the grain
         # preview stays 330px tall (a tall rectangle, never wide).
+        # Capped previews are centered in the column (stretch-spacer
+        # row): plain left alignment shifted them to the left edge,
+        # and a layout alignment flag would defeat Expanding.
         grain_policy = QSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.grainPreview.setSizePolicy(grain_policy)
@@ -50,6 +53,22 @@ class MotorEditor(CollectionEditor):
         self.nozzlePreview.setMaximumWidth(440)
 
         self.objType = None
+
+    def _addCenteredPreview(self, preview):
+        # INT-03 follow-up: capped-width preview centered in the
+        # stats column via equal stretch spacers on both sides.
+        # The preview gets a dominant stretch factor so it grows
+        # to its width cap first; the spacers then split the
+        # remaining space equally (equal-stretch spacers alone
+        # would absorb all extra space at the preview's hint size).
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addStretch(1)
+        layout.addWidget(preview, 100)
+        layout.addStretch(1)
+        self.stats.addWidget(row)
 
     def propertyUpdate(self):
         if issubclass(self.objType, motorlib.nozzle.Nozzle):

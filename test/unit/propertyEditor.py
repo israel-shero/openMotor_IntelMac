@@ -205,7 +205,17 @@ class TestDiagramAlignment(QtTestCase):
         parent.deleteLater()
         QApplication.processEvents()
 
-    def test_nozzle_preview_capped(self):
+    def _assert_centered(self, preview):
+        # Preview sits in a stretch-spacer row spanning the stats
+        # column; left/right gaps must be (about) equal, not flush left.
+        row = preview.parentWidget()
+        self.assertIsNotNone(row)
+        left_gap = preview.x()
+        right_gap = row.width() - (preview.x() + preview.width())
+        self.assertGreater(left_gap, 0)
+        self.assertAlmostEqual(left_gap, right_gap, delta=2)
+
+    def test_nozzle_preview_capped_and_centered(self):
         parent, editor = self._make_editor(motorlib.nozzle.Nozzle())
         preview = editor.nozzlePreview
         self.assertTrue(preview.isVisible())
@@ -213,6 +223,7 @@ class TestDiagramAlignment(QtTestCase):
         self.assertGreater(stats_width, 440)  # room to exceed the cap
         self.assertEqual(preview.width(), 440)  # capped, not stats-wide
         self.assertGreater(preview.width(), 330)  # beyond fixed .ui size
+        self._assert_centered(preview)
         self._close(parent)
 
     def test_grain_preview_is_square(self):
@@ -224,6 +235,7 @@ class TestDiagramAlignment(QtTestCase):
         self.assertEqual(preview.width(), preview.height())  # square
         self.assertLessEqual(preview.width(), 330)  # capped
         self.assertGreaterEqual(preview.width(), 175)
+        self._assert_centered(preview)
         self._close(parent)
 
 
