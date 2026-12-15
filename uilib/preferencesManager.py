@@ -1,21 +1,27 @@
-from os.path import join
 from os import replace
+from os.path import join
 
 from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtWidgets import QApplication
 
-from motorlib.properties import PropertyCollection, EnumProperty
-from motorlib.units import unitLabels, getAllConversions
+from motorlib import solvers
 from motorlib.motor import MotorConfig
+from motorlib.properties import EnumProperty, PropertyCollection
+from motorlib.units import getAllConversions, unitLabels
 
-from .fileIO import loadFile, saveFile, getConfigPath, fileTypes
 from .defaults import DEFAULT_PREFERENCES
-from .widgets import preferencesMenu
+from .fileIO import fileTypes, getConfigPath, loadFile, saveFile
 from .logger import logger
+from .widgets import preferencesMenu
+
 
 class Preferences():
     def __init__(self, propDict=None):
         self.general = MotorConfig()
+        # INT-04: active solver name (single source of truth for
+        # SimulationManager). Defaults to quasi-steady; external
+        # plugins register additional names in motorlib.solvers.
+        self.activeSolver = solvers.QUASI_STEADY
         self.units = PropertyCollection()
         for unit in unitLabels:
             self.units.props[unit] = EnumProperty(unitLabels[unit], getAllConversions(unit))
@@ -27,11 +33,15 @@ class Preferences():
         prefDict = {}
         prefDict['general'] = self.general.getProperties()
         prefDict['units'] = self.units.getProperties()
+        prefDict['activeSolver'] = self.activeSolver
         return prefDict
 
     def applyDict(self, dictionary):
         self.general.setProperties(dictionary['general'])
         self.units.setProperties(dictionary['units'])
+        # Older preferences files have no activeSolver key: keep current.
+        self.activeSolver = dictionary.get(
+            'activeSolver', getattr(self, 'activeSolver', solvers.QUASI_STEADY))
 
     def getUnit(self, fromUnit):
         if fromUnit in self.units.props:
@@ -42,6 +52,9 @@ class Preferences():
 class PreferencesManager(QObject):
 
     preferencesChanged = pyqtSignal(object)
+    # INT-04: emitted when the active solver changes (e.g. from a
+    # future solver picker UI) so listeners stay in sync.
+    activeSolverChanged = pyqtSignal(str)
 
     def __init__(self, makeMenu=True):
         super().__init__()
@@ -50,6 +63,14 @@ class PreferencesManager(QObject):
             self.menu = preferencesMenu.PreferencesMenu()
             self.menu.preferencesApplied.connect(self.newPreferences)
         self.loadPreferences()
+
+    def setActiveSolver(self, name):
+        """Set the active solver, persist it, and notify listeners."""
+        if name == self.preferences.activeSolver:
+            return
+        self.preferences.activeSolver = name
+        self.savePreferences()
+        self.activeSolverChanged.emit(name)
 
     def newPreferences(self, prefDict):
         logger.log('Updating preferences')
