@@ -26,8 +26,10 @@ except ImportError:  # direct-module execution fallback
 try:
     from PyQt6.QtWidgets import QApplication, QLabel, QSpinBox, QWidget
 
+    import motorlib.nozzle
     import motorlib.properties
     from uilib.widgets.collectionEditor import CollectionEditor
+    from uilib.widgets.motorEditor import MotorEditor
     from uilib.widgets.numericTextEditor import NumericTextEditor
     from uilib.widgets.propertyEditor import PropertyEditor
     from uilib.widgets.responsiveLayout import readableMinimumWidth, textWidthPx
@@ -126,6 +128,22 @@ class TestFloatPropertyWiring(QtTestCase):
             selector.minimumContentsLength(),
             max(len(u) for u in pe.editor.units()))
 
+    def test_floor_covers_long_display_text(self):
+        # Regression (INT-03): long values and long unit suffixes
+        # cropped even with the 12-digit floor. The floor now covers
+        # the actual display text length plus headroom.
+        pe = self._floatEditor(value=0.03937007874015748)
+        line_edit = pe.editor.lineEdit()
+        self.assertGreaterEqual(
+            line_edit.minimumWidth(),
+            readableMinimumWidth(line_edit, len(line_edit.text()) + 2))
+        pe2 = self._floatEditor(value=0.0, unit="(m*Pa)/s")
+        line2 = pe2.editor.lineEdit()
+        self.assertIn("(m*Pa)/s", line2.text())  # long unit suffix shown
+        self.assertGreaterEqual(
+            line2.minimumWidth(),
+            readableMinimumWidth(line2, len(line2.text()) + 2))
+
     def test_int_property_unchanged(self):
         prop = motorlib.properties.IntProperty("Count", "", 0, 10)
         prop.setValue(3)
@@ -155,6 +173,33 @@ class TestCollectionEditorLabelBuddy(QtTestCase):
             labels[0].minimumWidth(),
             textWidthPx(labels[0], labels[0].text()))
         self.assertAlmostEqual(collection.getProperties()["length"], 1.5)
+        parent.close()
+        parent.deleteLater()
+        QApplication.processEvents()
+
+
+@unittest.skipUnless(HAS_QT and HAS_EDITOR, "PyQt6/property editors unavailable")
+class TestDiagramAlignment(QtTestCase):
+    """INT-03: previews stay inline (full stats width) with inputs."""
+
+    def test_nozzle_preview_stretches_to_stats_width(self):
+        # Preview widgets assume the App QApplication subclass
+        # (isDarkMode); shim it for the plain test application.
+        if not hasattr(QApplication, "isDarkMode"):
+            QApplication.isDarkMode = lambda self: False
+        parent = QWidget()
+        parent.resize(560, 640)
+        editor = MotorEditor(parent)
+        editor.resize(560, 640)
+        editor.setPreferences(None)
+        editor.loadObject(motorlib.nozzle.Nozzle())
+        parent.show()
+        editor.show()
+        QApplication.processEvents()
+        preview = editor.nozzlePreview
+        self.assertTrue(preview.isVisible())
+        self.assertGreater(preview.width(), 330)  # beyond fixed .ui size
+        self.assertEqual(preview.width(), editor.stats.geometry().width())
         parent.close()
         parent.deleteLater()
         QApplication.processEvents()

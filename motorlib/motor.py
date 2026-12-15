@@ -1,17 +1,18 @@
 """Contains the motor class and a supporting configuration property collection."""
 
-from typing import Dict, Union, List
+from typing import Dict, List, Union
+
 import numpy as np
 from scipy.optimize import newton
 
 from . import geometry
 from .constants import atmosphericPressure, gasConstant
+from .grain import Grain
 from .grains import EndBurningGrain, grainTypes
 from .nozzle import Nozzle
 from .propellant import Propellant
 from .properties import FloatProperty, IntProperty, PropertyCollection
 from .simResult import SimAlert, SimAlertLevel, SimAlertType, SimulationResult
-from .grain import Grain
 
 
 class MotorConfig(PropertyCollection):
@@ -44,6 +45,10 @@ class MotorConfig(PropertyCollection):
             "Thrust Burnout Threshold", "%", 0.01, 10
         )
         self.props["timestep"] = FloatProperty("Simulation Timestep", "s", 0.0001, 0.1)
+        # INT-03: default timestep is 0.001 s (FloatProperty defaults
+        # to its minimum, 0.0001, so set the value explicitly). The
+        # allowed range is unchanged; saved motors keep their value.
+        self.props["timestep"].setValue(0.001)
         self.props["ambPressure"] = FloatProperty(
             "Ambient Pressure", "Pa", 0.0001, 102000
         )

@@ -1,12 +1,13 @@
-from PyQt6.QtWidgets import QLabel
+from PyQt6.QtWidgets import QLabel, QSizePolicy
 
 import motorlib.grain
-import motorlib.nozzle
 import motorlib.motor
+import motorlib.nozzle
 
 from .collectionEditor import CollectionEditor
 from .grainPreviewWidget import GrainPreviewWidget
 from .nozzlePreviewWidget import NozzlePreviewWidget
+
 
 class MotorEditor(CollectionEditor):
     def __init__(self, parent):
@@ -23,6 +24,17 @@ class MotorEditor(CollectionEditor):
         self.nozzlePreview = NozzlePreviewWidget()
         self.nozzlePreview.hide()
         self.stats.addWidget(self.nozzlePreview)
+
+        # INT-03: diagrams stay inline with the text inputs. The
+        # previews are fixed at 330px wide by their .ui definitions,
+        # so they no longer line up with the (wider) editor fields;
+        # let them stretch horizontally to the stats/form width.
+        # Vertical size stays fixed as before.
+        for preview in (self.grainPreview, self.nozzlePreview):
+            preview.setSizePolicy(
+                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            preview.setMinimumWidth(0)
+            preview.setMaximumWidth(16777215)
 
         self.objType = None
 
