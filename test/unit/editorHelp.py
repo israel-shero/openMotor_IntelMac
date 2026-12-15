@@ -40,8 +40,25 @@ try:
         setTabChain,
     )
 
+    # Fixtures are built inside the guard: at module level they would
+    # raise NameError on Qt-less imports, breaking harness collection
+    # (the CI failure this fixes — see PR #35).
+    NAME_ENTRY = HelpEntry(
+        name="Name field",
+        short="Type the display name",
+        detail="Plain text. Press Tab to move to the next field.",
+    )
+    SAVE_ENTRY = HelpEntry(
+        name="Save",
+        short="Save the synthetic form",
+        detail="Stores the form values. Shortcut: Ctrl+S.",
+        shortcut="Ctrl+S",
+    )
+
     HAS_QT = True
 except ImportError:  # pragma: no cover - exercised only without PyQt6
+    NAME_ENTRY = None
+    SAVE_ENTRY = None
     HAS_QT = False
 
 
@@ -53,19 +70,6 @@ def _ensure_app():
     if _app is None:
         _app = QApplication.instance() or QApplication([])
     return _app
-
-
-NAME_ENTRY = HelpEntry(
-    name="Name field",
-    short="Type the display name",
-    detail="Plain text. Press Tab to move to the next field.",
-)
-SAVE_ENTRY = HelpEntry(
-    name="Save",
-    short="Save the synthetic form",
-    detail="Stores the form values. Shortcut: Ctrl+S.",
-    shortcut="Ctrl+S",
-)
 
 
 @unittest.skipUnless(HAS_QT, "PyQt6 not available")
