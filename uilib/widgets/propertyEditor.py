@@ -5,6 +5,7 @@ import motorlib
 
 from .numericTextEditor import NumericTextEditor
 from .polygonEditor import PolygonEditor
+from .responsiveLayout import applyReadableMinimum
 from .tabularEditor import TabularEditor
 
 
@@ -43,6 +44,17 @@ class PropertyEditor(QWidget):
                 self.editor = NumericTextEditor(
                     self, value=prop.getValue(),
                     minimum=prop.min, maximum=prop.max, suffix=suffix)
+            # Readable floors (UX-09): the line edit never squeezes
+            # below ~12 digits and the unit selector always fits its
+            # widest unit label, so values are not cropped when the
+            # editor pane is narrow.
+            applyReadableMinimum(self.editor.lineEdit(), 12)
+            selector = self.editor.unitSelector()
+            if selector is not None:
+                selector.setSizeAdjustPolicy(
+                    QComboBox.SizeAdjustPolicy.AdjustToContents)
+                selector.setMinimumContentsLength(
+                    max(len(u) for u in self.editor.units()))
             self.editor.valueChanged.connect(self.valueChanged.emit)
             self.layout().addWidget(self.editor)
 

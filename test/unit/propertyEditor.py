@@ -30,6 +30,7 @@ try:
     from uilib.widgets.collectionEditor import CollectionEditor
     from uilib.widgets.numericTextEditor import NumericTextEditor
     from uilib.widgets.propertyEditor import PropertyEditor
+    from uilib.widgets.responsiveLayout import readableMinimumWidth, textWidthPx
 
     HAS_EDITOR = True
 except ImportError:  # pragma: no cover - missing generated ui modules
@@ -111,6 +112,20 @@ class TestFloatPropertyWiring(QtTestCase):
         QApplication.processEvents()
         self.assertTrue(seen)
 
+    def test_readable_floors_applied(self):
+        # Regression (user report): values/labels cropped in narrow
+        # panes. The wiring floors the line edit at ~12 digits and
+        # the unit selector at its widest unit label.
+        pe = self._floatEditor()
+        line_edit = pe.editor.lineEdit()
+        self.assertGreaterEqual(
+            line_edit.minimumWidth(), readableMinimumWidth(line_edit, 12))
+        selector = pe.editor.unitSelector()
+        self.assertIsNotNone(selector)
+        self.assertGreaterEqual(
+            selector.minimumContentsLength(),
+            max(len(u) for u in pe.editor.units()))
+
     def test_int_property_unchanged(self):
         prop = motorlib.properties.IntProperty("Count", "", 0, 10)
         prop.setValue(3)
@@ -135,6 +150,10 @@ class TestCollectionEditorLabelBuddy(QtTestCase):
         pe = collection.propertyEditors["length"]
         self.assertIs(labels[0].buddy(), pe.editor.lineEdit())
         self.assertEqual(labels[0].accessibleName(), "Length:")
+        # Regression: label text must have headroom, not a 1px fit.
+        self.assertGreater(
+            labels[0].minimumWidth(),
+            textWidthPx(labels[0], labels[0].text()))
         self.assertAlmostEqual(collection.getProperties()["length"], 1.5)
         parent.close()
         parent.deleteLater()

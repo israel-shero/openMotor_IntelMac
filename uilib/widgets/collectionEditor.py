@@ -4,6 +4,7 @@ from PyQt6.QtWidgets import QFormLayout, QHBoxLayout, QPushButton, QSizePolicy, 
 from .editorHelp import labelFor
 from .numericTextEditor import NumericTextEditor
 from .propertyEditor import PropertyEditor
+from .responsiveLayout import textWidthPx
 
 
 class CollectionEditor(QWidget):
@@ -77,6 +78,9 @@ class CollectionEditor(QWidget):
             if isinstance(field, NumericTextEditor):
                 field = field.lineEdit()
             label = labelFor('{}:'.format(obj.props[prop].dispName), field, parent=self)
+            # Readable floor (UX-09): never clip the label text when
+            # the editor pane is narrow or the font is large.
+            label.setMinimumWidth(textWidthPx(label, label.text()) + 8)
             label.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
             self.form.addRow(label, self.propertyEditors[prop])
         if self.buttons:
